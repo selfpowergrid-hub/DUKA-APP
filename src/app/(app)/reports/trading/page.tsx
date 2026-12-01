@@ -61,7 +61,7 @@ function TradingReport() {
 
       <ReportHeader title="Profit & loss" period={period.label} />
 
-      <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+      <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
         <Row label="Sales" value={acc.sales} />
         {acc.refunds > 0 && <Row label="less Refunds" value={-acc.refunds} muted />}
         <Row label="Net sales" value={acc.netSales} rule />

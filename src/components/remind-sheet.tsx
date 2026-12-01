@@ -89,7 +89,7 @@ export function RemindSheet({
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
+    <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-bold">Chase {debt.customer.name}</h2>

@@ -105,7 +105,7 @@ export default function ExpensesPage() {
         </p>
       </div>
 
-      <form onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-4">
+      <form onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-line bg-surface shadow-sm p-4">
         <Field label="What was it for?">
           <div className="grid grid-cols-2 gap-2">
             {EXPENSE_CATEGORIES.map((c) => (
@@ -185,7 +185,7 @@ export default function ExpensesPage() {
         </Button>
       </form>
 
-      <div className="rounded-2xl border border-line bg-surface p-4">
+      <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
         <h2 className="text-lg font-bold">Recent</h2>
         {!recent ? (
           <p className="py-4 text-muted">Loading…</p>

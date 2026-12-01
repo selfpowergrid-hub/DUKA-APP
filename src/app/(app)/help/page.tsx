@@ -76,7 +76,7 @@ export default function HelpPage() {
       ) : (
         <>
           {HELP.map((section) => (
-            <section key={section.id} className="rounded-2xl border border-line bg-surface p-4">
+            <section key={section.id} className="rounded-2xl border border-line bg-surface shadow-sm p-4">
               <h2 className="text-lg font-bold">{section.title}</h2>
               <p className="mb-2 text-sm text-muted">{section.blurb}</p>
               <ul className="flex flex-col divide-y divide-line border-t border-line">
@@ -130,7 +130,7 @@ function Topic({
   onToggle: () => void;
 }) {
   return (
-    <div className={badge ? "rounded-2xl border border-line bg-surface px-4" : ""}>
+    <div className={badge ? "rounded-2xl border border-line bg-surface shadow-sm px-4" : ""}>
       <button
         onClick={onToggle}
         aria-expanded={isOpen}

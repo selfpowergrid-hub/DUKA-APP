@@ -78,7 +78,7 @@ function StockLedger() {
               <li key={l.product_id}>
                 <button
                   onClick={() => setPicked(l.product_id)}
-                  className="flex min-h-16 w-full items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-left lg:hover:border-brand"
+                  className="flex min-h-16 w-full items-center justify-between gap-3 rounded-2xl border border-line bg-surface shadow-sm px-4 py-3 text-left lg:hover:border-brand"
                 >
                   <span className="min-w-0">
                     <span className="block truncate font-semibold">{l.name}</span>
@@ -112,7 +112,7 @@ function StockLedger() {
             </Button>
           </div>
 
-          <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+          <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
             <h2 className="text-lg font-bold">{card.product.name}</h2>
             <p className="text-sm text-muted">{period.label}</p>
 

@@ -84,7 +84,7 @@ function StockHistory() {
         <p className="mt-1 text-sm text-muted">Stock history</p>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
         <div>
           <p className="text-sm text-muted">In stock now</p>
           <p className="tabular text-3xl font-bold">
@@ -114,7 +114,7 @@ function StockHistory() {
           No stock movements recorded on this device yet.
         </p>
       ) : (
-        <ul className="flex flex-col divide-y divide-line rounded-2xl border border-line bg-surface px-4">
+        <ul className="flex flex-col divide-y divide-line rounded-2xl border border-line bg-surface shadow-sm px-4">
           {rows.map((m) => (
             <li key={m.id} className="flex items-center justify-between gap-3 py-3">
               <div className="min-w-0">

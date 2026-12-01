@@ -214,7 +214,7 @@ export default function ClosingPage() {
         </div>
       </div>
 
-      <div className="print-plain flex items-center justify-between rounded-2xl border border-line bg-surface p-4">
+      <div className="print-plain flex items-center justify-between rounded-2xl border border-line bg-surface shadow-sm p-4">
         <div>
           <p className="text-sm text-muted">Total sales</p>
           <p className="tabular text-3xl font-bold">{money(totals.total)}</p>
@@ -270,7 +270,7 @@ export default function ClosingPage() {
       {/* Repayments are the mirror image: money arriving on a day with no sale
           attached. Leaving them out makes the drawer read OVER. */}
       {(totals.repaidCash > 0 || totals.repaidMpesa > 0) && (
-        <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+        <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
           <h2 className="text-lg font-bold">Old debt repaid today</h2>
           <p className="mb-2 text-sm text-muted">
             Money for goods sold on an EARLIER day — a debtor coming back to settle up. Part
@@ -312,7 +312,7 @@ export default function ClosingPage() {
           paid for transport out of the till looks like a thief — which is the
           single ambiguity this screen exists to remove. */}
       {(totals.spentFromTill > 0 || totals.spentFromMpesa > 0) && (
-        <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+        <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
           <h2 className="text-lg font-bold">Paid out today</h2>
           <p className="mb-2 text-sm text-muted">
             Expenses, not stock. Expected cash below already allows for these.
@@ -349,7 +349,7 @@ export default function ClosingPage() {
       {/* The day's sales. Owner-only refunding, enforced by RLS as well as by
           this button not being rendered. */}
       {daySales && daySales.length > 0 && (
-        <div className="no-print rounded-2xl border border-line bg-surface p-4">
+        <div className="no-print rounded-2xl border border-line bg-surface shadow-sm p-4">
           <button
             onClick={() => setShowSales((v) => !v)}
             className="flex min-h-12 w-full items-baseline justify-between text-left"
@@ -416,7 +416,7 @@ export default function ClosingPage() {
       )}
 
       {/* Cash count */}
-      <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+      <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
         <h2 className="text-lg font-bold">Count the drawer</h2>
         <p className="mb-3 text-sm text-muted">
           Only cash. M-Pesa money is not in the drawer.
@@ -492,7 +492,7 @@ export default function ClosingPage() {
       <div className="flex flex-col gap-4">
 
       {/* M-Pesa codes to tick off against the Safaricom statement */}
-      <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+      <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
         <h2 className="text-lg font-bold">
           M-Pesa codes{" "}
           <span className="text-base font-normal text-muted">

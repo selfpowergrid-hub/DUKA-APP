@@ -167,7 +167,7 @@ export default function RestockPage() {
               <li key={p.id}>
                 <button
                   onClick={() => pick(p)}
-                  className="flex min-h-16 w-full items-center justify-between rounded-2xl border border-line bg-surface px-4 py-3 text-left transition-colors lg:hover:border-brand"
+                  className="flex min-h-16 w-full items-center justify-between rounded-2xl border border-line bg-surface shadow-sm px-4 py-3 text-left transition-colors lg:hover:border-brand"
                 >
                   <span className="min-w-0">
                     <span className="block truncate font-semibold">{p.name}</span>
@@ -183,7 +183,7 @@ export default function RestockPage() {
         </>
       ) : (
         <form onSubmit={submit} className="flex w-full max-w-xl flex-col gap-4">
-          <div className="rounded-2xl border border-line bg-surface p-4">
+          <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
             <div className="text-lg font-bold">{current.name}</div>
             <div className="text-sm text-muted">
               Currently <span className="tabular font-semibold">{qty(current.quantity)}</span>{" "}

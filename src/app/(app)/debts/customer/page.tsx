@@ -233,7 +233,7 @@ function CustomerDebtScreen() {
 
       {/* Take money */}
       {debt.balance > 0 && (
-        <form onSubmit={submitPayment} className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
+        <form onSubmit={submitPayment} className="flex flex-col gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
           <h2 className="text-lg font-bold">Record a payment</h2>
 
           <Field label="Amount">
@@ -298,7 +298,7 @@ function CustomerDebtScreen() {
       )}
 
       {/* Ledger */}
-      <div className="rounded-2xl border border-line bg-surface p-4">
+      <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
         <h2 className="text-lg font-bold">History</h2>
         {ledger.length === 0 ? (
           <p className="py-6 text-center text-muted">Nothing recorded yet.</p>
@@ -344,7 +344,7 @@ function CustomerDebtScreen() {
           "have we even asked them?", which is the question that decides
           whether the next step is a call or a write-off. */}
       {reminders && reminders.length > 0 && (
-        <div className="rounded-2xl border border-line bg-surface p-4">
+        <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
           <h2 className="text-lg font-bold">Chase history</h2>
           <ul className="flex flex-col divide-y divide-line">
             {reminders.map((r) => (
@@ -377,7 +377,7 @@ function CustomerDebtScreen() {
 
       {/* Owner-only: limits and writing off */}
       {isOwner && (
-        <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
+        <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
           <h2 className="text-lg font-bold">Owner actions</h2>
 
           {editing ? (

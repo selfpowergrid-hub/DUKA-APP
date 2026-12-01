@@ -24,7 +24,7 @@ const VARIANTS: Record<Variant, string> = {
   primary: "bg-brand text-white shadow-sm active:bg-brand-dark active:shadow-none lg:hover:bg-brand-dark lg:hover:shadow",
   cash: "bg-cash text-white shadow-sm active:bg-cash-dark active:shadow-none lg:hover:bg-cash-dark lg:hover:shadow",
   mpesa: "bg-mpesa text-white shadow-sm active:bg-mpesa-dark active:shadow-none lg:hover:bg-mpesa-dark lg:hover:shadow",
-  neutral: "bg-surface text-ink border border-line active:bg-panel lg:hover:bg-panel",
+  neutral: "bg-surface text-ink border border-line shadow-sm active:bg-panel active:shadow-none lg:hover:bg-panel",
   danger: "bg-danger text-white shadow-sm active:brightness-90 active:shadow-none lg:hover:brightness-110",
   ghost: "bg-transparent text-muted active:bg-line/40 lg:hover:text-ink",
 };
@@ -114,6 +114,57 @@ export function Input({ className = "", ...props }: InputHTMLAttributes<HTMLInpu
 }
 
 /**
+ * A search box: magnifier inside, and a 48px clear button once there is text.
+ * One component so every list in the app searches the same way.
+ */
+export function SearchInput({
+  value,
+  onChange,
+  placeholder = "Search",
+  className = "",
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  className?: string;
+}) {
+  return (
+    <div className={`relative ${className}`}>
+      <svg
+        aria-hidden
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        className="pointer-events-none absolute top-1/2 left-4 h-5 w-5 -translate-y-1/2 text-muted"
+      >
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+      </svg>
+      <Input
+        placeholder={placeholder}
+        aria-label={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        inputMode="search"
+        className="pr-14 pl-12 shadow-sm"
+      />
+      {value && (
+        <button
+          type="button"
+          aria-label="Clear search"
+          onClick={() => onChange("")}
+          className="absolute top-0 right-0 flex h-12 w-12 items-center justify-center rounded-xl text-2xl leading-none text-muted hover:text-ink"
+        >
+          ×
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
  * A password box with a Show/Hide button, so a mistyped password can be
  * checked before signing in instead of after a "wrong password".
  *
@@ -153,7 +204,7 @@ export function Card({
   className?: string;
 }) {
   return (
-    <div className={`rounded-2xl border border-line bg-surface p-4 ${className}`}>{children}</div>
+    <div className={`rounded-2xl border border-line bg-surface shadow-sm p-4 ${className}`}>{children}</div>
   );
 }
 

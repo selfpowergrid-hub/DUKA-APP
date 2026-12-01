@@ -108,7 +108,7 @@ function ProductsReport() {
 
 function Card({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="rounded-2xl border border-line bg-surface p-4">
+    <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
       <p className="text-sm text-muted">{label}</p>
       <p className="tabular text-2xl font-bold">{value}</p>
       {hint && <p className="text-xs text-muted">{hint}</p>}
@@ -133,7 +133,7 @@ function Section({
 }) {
   if (!rows.length) return null;
   return (
-    <div className="rounded-2xl border border-line bg-surface p-4">
+    <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
       <h2 className="text-lg font-bold">{title}</h2>
       {hint && <p className="mb-2 text-sm text-muted">{hint}</p>}
 

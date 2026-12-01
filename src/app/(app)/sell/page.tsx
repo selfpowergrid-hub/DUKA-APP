@@ -9,7 +9,7 @@ import { usePortionsByProduct, useUnits } from "@/hooks/use-catalog";
 import { ProductMonogram, Thumb, useProductImages } from "@/components/product-photo";
 import { checkout, saveCustomer } from "@/lib/store";
 import { customerDebt, customerSummaries } from "@/lib/debt";
-import { Button, Input, Notice, PaymentTag } from "@/components/ui";
+import { Button, Input, Notice, PaymentTag, SearchInput } from "@/components/ui";
 import { money, qty, todayInNairobi } from "@/lib/format";
 import type {
   CartLine,
@@ -321,38 +321,7 @@ export default function SellPage() {
       {/* ------------------------------------------------------ catalogue --- */}
       <section className={stage === "cart" ? "" : "hidden lg:block"}>
         <div className="sticky top-12 z-[5] bg-canvas px-4 pt-3 pb-2 lg:top-0 lg:-mt-6 lg:px-0 lg:pt-6 lg:pb-4">
-          <div className="relative">
-            <svg
-              aria-hidden
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              strokeLinecap="round"
-              className="pointer-events-none absolute top-1/2 left-4 h-5 w-5 -translate-y-1/2 text-muted"
-            >
-              <circle cx="11" cy="11" r="7" />
-              <path d="m20 20-3.5-3.5" />
-            </svg>
-            <Input
-              placeholder="Search products"
-              aria-label="Search products"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              inputMode="search"
-              className="pr-14 pl-12 shadow-sm"
-            />
-            {search && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => setSearch("")}
-                className="absolute top-0 right-0 flex h-12 w-12 items-center justify-center rounded-xl text-2xl leading-none text-muted hover:text-ink"
-              >
-                ×
-              </button>
-            )}
-          </div>
+          <SearchInput value={search} onChange={setSearch} placeholder="Search products" />
 
           {categories.length > 0 && (
             <div className="-mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-wrap lg:px-0">
@@ -853,7 +822,7 @@ export default function SellPage() {
             <TotalBar total={total} count={lines.length} />
 
             {chosenCustomer ? (
-              <div className="rounded-2xl border border-line bg-surface p-4">
+              <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
                 <p className="text-sm text-muted">Taking this on credit</p>
                 <p className="text-xl font-bold">{chosenCustomer.customer.name}</p>
                 {chosenCustomer.customer.phone && (
@@ -1251,7 +1220,7 @@ function Panel({ children }: { children: React.ReactNode }) {
 
 function TotalBar({ total, count }: { total: number; count: number }) {
   return (
-    <div className="rounded-2xl border border-line bg-surface p-4 text-center lg:border-0 lg:bg-canvas lg:p-3">
+    <div className="rounded-2xl border border-line bg-surface shadow-sm p-4 text-center lg:border-0 lg:bg-canvas lg:p-3">
       <p className="text-sm text-muted">
         {count} item{count === 1 ? "" : "s"} · total
       </p>

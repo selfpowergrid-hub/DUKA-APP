@@ -105,7 +105,7 @@ function DispensingRegister() {
           {filtered.map(({ record, items, dispensedBy }) => (
             <li
               key={record.id}
-              className="print-plain rounded-2xl border border-line bg-surface p-4"
+              className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">

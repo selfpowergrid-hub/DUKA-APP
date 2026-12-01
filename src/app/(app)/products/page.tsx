@@ -9,7 +9,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { expiringStock } from "@/lib/batches";
 import { db } from "@/lib/db";
 import { useSession } from "@/components/session-provider";
-import { Button, Input, Money } from "@/components/ui";
+import { Button, Money, SearchInput } from "@/components/ui";
 import { qty } from "@/lib/format";
 
 export default function ProductsPage() {
@@ -44,12 +44,7 @@ export default function ProductsPage() {
       {/* On a wide screen these three controls sit on one row instead of stacking. */}
       <div className="flex flex-col gap-3 md:flex-row md:items-center">
         <div className="md:order-2 md:w-auto md:flex-1">
-          <Input
-            placeholder="Search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            inputMode="search"
-          />
+          <SearchInput value={search} onChange={setSearch} placeholder="Search products" />
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 md:order-1 md:flex md:shrink-0 md:gap-3">

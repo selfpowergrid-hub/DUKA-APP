@@ -360,7 +360,7 @@ export function ProductForm({ product }: { product?: Product }) {
       )}
 
       {/* ------------------------------------------------- stock tracking --- */}
-      <div className="rounded-2xl border border-line bg-surface p-4">
+      <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
         <Switch
           checked={trackStock}
           onChange={() => setTrackStock((v) => !v)}

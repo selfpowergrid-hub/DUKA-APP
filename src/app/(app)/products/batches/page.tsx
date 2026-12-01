@@ -101,7 +101,7 @@ export default function BatchLookupPage() {
             </Button>
           </div>
 
-          <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+          <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
             <h2 className="text-lg font-bold">{trace.productName}</h2>
             <p className="font-mono text-sm">{trace.batch.batch_no}</p>
             <p className="text-sm text-muted">
@@ -131,7 +131,7 @@ export default function BatchLookupPage() {
             </Notice>
           )}
 
-          <div className="rounded-2xl border border-line bg-surface p-4">
+          <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
             <h3 className="text-lg font-bold">
               Where it went{" "}
               <span className="text-base font-normal text-muted">({trace.sales.length})</span>

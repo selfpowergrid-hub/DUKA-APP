@@ -202,7 +202,7 @@ export default function ReportsPage() {
               out where the rest went. Credit is styled flat and dashed on
               purpose: goods left, money did not, and it must never read like
               a third place money lives. */}
-          <div className="print-plain grid grid-cols-2 gap-3 lg:grid-cols-3">
+          <div className="print-plain grid grid-cols-2 gap-3">
             <div className="rounded-2xl border-2 border-cash/30 bg-cash-soft p-4">
               <p className="text-sm font-semibold text-cash-dark">Cash sales</p>
               <p className="tabular text-2xl font-bold text-cash-dark lg:text-3xl">
@@ -215,7 +215,7 @@ export default function ReportsPage() {
                 {money(sales.mpesa)}
               </p>
             </div>
-            <div className="col-span-2 rounded-2xl border-2 border-dashed border-muted p-4 lg:col-span-1">
+            <div className="col-span-2 rounded-2xl border-2 border-dashed border-muted p-4">
               <p className="text-sm font-semibold text-muted">On credit</p>
               <p className="tabular text-2xl font-bold text-muted lg:text-3xl">
                 {money(sales.credit)}
@@ -232,7 +232,7 @@ export default function ReportsPage() {
               sale in this period — so they belong here rather than being folded
               into "cash sales", which would stop that column meaning what it
               says. */}
-          <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+          <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="text-lg font-bold">Money actually received</h2>
               <span className="tabular text-2xl font-bold">{money(report.received.total)}</span>
@@ -259,7 +259,7 @@ export default function ReportsPage() {
             </p>
           </div>
 
-          <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+          <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
             <div className="flex items-baseline justify-between">
               <div>
                 <p className="text-sm text-muted">Total sales</p>
@@ -295,7 +295,7 @@ export default function ReportsPage() {
           </div>
 
           {/* --------------------------------------------------- variance --- */}
-          <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+          <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
             <h2 className="text-lg font-bold">Cash variance</h2>
             <p className="mb-3 text-sm text-muted">
               Cash the sales say you should have, against what was counted. A single short day
@@ -356,7 +356,7 @@ export default function ReportsPage() {
           </div>
 
           {/* ------------------------------------------------- attendants --- */}
-          <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+          <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
             <h2 className="text-lg font-bold">By attendant</h2>
             <p className="mb-3 text-sm text-muted">
               Who rang up what. The drawer is counted once a day, not per person, so this shows
@@ -386,7 +386,7 @@ export default function ReportsPage() {
         {/* ------------------------------------------ second column (lg) --- */}
         <div className="flex flex-col gap-4">
           {/* ----------------------------------------------------- margin --- */}
-          <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+          <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
             <h2 className="text-lg font-bold">Gross profit</h2>
             {margin.knownLines === 0 ? (
               <p className="py-4 text-center text-muted">
@@ -417,7 +417,7 @@ export default function ReportsPage() {
 
           {/* ------------------------------------------------ top sellers --- */}
           {report.period.kind !== "day" && (
-            <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+            <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
               <h2 className="text-lg font-bold">Top sellers</h2>
               <p className="mb-2 text-sm text-muted">By money taken.</p>
               {report.topByValue.length === 0 ? (
@@ -450,7 +450,7 @@ export default function ReportsPage() {
 
           {/* ------------------------------------------------ slow movers --- */}
           {report.period.kind !== "day" && (
-            <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+            <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
               <h2 className="text-lg font-bold">Not sold at all</h2>
               <p className="mb-2 text-sm text-muted">
                 Stock that did not move in this period — money sitting on the shelf.
@@ -475,7 +475,7 @@ export default function ReportsPage() {
 
           {/* -------------------------------------------- stock movement --- */}
           {report.period.kind !== "day" && (
-            <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+            <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
               <h2 className="text-lg font-bold">Stock movement</h2>
               <p className="mb-2 text-sm text-muted">
                 Everything that changed the count, and what it was worth at cost.
@@ -509,7 +509,7 @@ export default function ReportsPage() {
 
           {/* ------------------------------------------------ stock value --- */}
           {report.period.kind === "month" && (
-            <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+            <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
               <h2 className="text-lg font-bold">Stock on hand today</h2>
               <p className="mb-2 text-sm text-muted">
                 A snapshot of right now, not of the period.
@@ -524,7 +524,7 @@ export default function ReportsPage() {
 
           {/* Debt: exposure first, then the flow for this period. */}
           {debt && (debt.outstanding > 0 || debt.chargedInPeriod > 0) && (
-            <div className="print-plain rounded-2xl border border-line bg-surface p-4">
+            <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
               <h2 className="text-lg font-bold">Money owed to the shop</h2>
               <p className="tabular mt-1 text-3xl font-bold">{money(debt.outstanding)}</p>
               <p className="text-sm text-muted">
@@ -624,7 +624,7 @@ export default function ReportsPage() {
               clean zero after the first refund of the period — a refund rate
               you never look at is a refund rate nobody is controlling. */}
           {report.refunds.count > 0 && (
-            <div className="rounded-2xl border border-line bg-surface p-4">
+            <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
               <div className="flex items-baseline justify-between">
                 <h2 className="text-lg font-bold">Refunds</h2>
                 <span className="tabular text-sm text-muted">

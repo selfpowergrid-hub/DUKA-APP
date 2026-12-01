@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
 import { chaseList, AGE_BUCKETS, type AgeBucket, type DebtorRow } from "@/lib/debt";
 import { RemindSheet } from "@/components/remind-sheet";
-import { Button, Input, Money, Notice } from "@/components/ui";
+import { Button, Input, Money, Notice, SearchInput } from "@/components/ui";
 import { money } from "@/lib/format";
 import { saveCustomer } from "@/lib/store";
 
@@ -75,7 +75,7 @@ export default function DebtsPage() {
   function Row({ d }: { d: DebtorRow }) {
     const bucket = AGE_BUCKETS.find((b) => b.key === d.bucket);
     return (
-      <li className="rounded-2xl border border-line bg-surface">
+      <li className="rounded-2xl border border-line bg-surface shadow-sm">
         <div className="flex items-center justify-between gap-2 px-4 py-3">
           <Link href={`/debts/customer?id=${d.customer.id}`} className="min-w-0 flex-1 py-1">
             <span className="block truncate font-semibold">{d.customer.name}</span>
@@ -122,7 +122,7 @@ export default function DebtsPage() {
       <h1 className="text-2xl font-bold lg:text-3xl">Debts</h1>
 
       {/* The headline is exposure, not a count of names. */}
-      <div className="rounded-2xl border border-line bg-surface p-4">
+      <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
         <p className="text-sm text-muted">Owed to this shop right now</p>
         <p className="tabular text-4xl font-bold">{money(outstanding)}</p>
         <p className="mt-1 text-sm text-muted">
@@ -137,12 +137,7 @@ export default function DebtsPage() {
       </div>
 
       {rows.length > 0 && (
-        <Input
-          placeholder="Search by name or phone"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          inputMode="search"
-        />
+        <SearchInput value={search} onChange={setSearch} placeholder="Search by name or phone" />
       )}
 
       {rows.length === 0 ? (
@@ -204,7 +199,7 @@ export default function DebtsPage() {
       {error && <Notice>{error}</Notice>}
 
       {adding ? (
-        <form onSubmit={add} className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
+        <form onSubmit={add} className="flex flex-col gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
           <h2 className="font-bold">New customer</h2>
           <Input placeholder="Name" required value={name} onChange={(e) => setName(e.target.value)} />
           <Input

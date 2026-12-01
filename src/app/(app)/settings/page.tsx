@@ -96,7 +96,7 @@ export default function SettingsPage() {
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4 lg:p-6">
       <h1 className="text-2xl font-bold lg:text-3xl">Settings</h1>
 
-      <div className="rounded-2xl border border-line bg-surface p-4">
+      <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
         <p className="text-sm text-muted">Shop</p>
         <p className="text-lg font-bold">{session?.shop_name}</p>
         <p className="mt-2 text-sm text-muted">Signed in as</p>
@@ -108,7 +108,7 @@ export default function SettingsPage() {
 
       {/* Two things every shop needs and nobody goes looking for: how the app
           works, and the fact that it can be installed at all. */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
+      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
         <h2 className="text-lg font-bold">Help</h2>
         <p className="text-sm text-muted">
           How the app works, in the order things come up. It works with no internet, so it is
@@ -121,7 +121,7 @@ export default function SettingsPage() {
         </Link>
       </div>
 
-      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
+      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
         <h2 className="text-lg font-bold">Install the app</h2>
         <InstallButton />
       </div>
@@ -132,7 +132,7 @@ export default function SettingsPage() {
           owner sets it once when they have a minute, not while a customer is
           waiting at the counter. */}
       {template != null && (
-        <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
+        <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
           <h2 className="text-lg font-bold">Reminder message</h2>
           <p className="text-sm text-muted">
             What gets loaded into WhatsApp or SMS when you chase a debt. You can still edit each
@@ -175,7 +175,7 @@ export default function SettingsPage() {
         </div>
       )}
 
-      <div className="rounded-2xl border border-line bg-surface p-4">
+      <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
         <h2 className="text-lg font-bold">Sync queue</h2>
         <p className="mt-1 text-sm text-muted">
           {queue.length === 0
