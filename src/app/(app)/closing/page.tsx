@@ -25,6 +25,10 @@ export default function ClosingPage() {
   const isOwner = session?.role === "owner";
 
   const totals = useLiveQuery(() => dayTotals(date), [date]);
+  const supplierNames = useLiveQuery(
+    async () => new Map((await db.suppliers.toArray()).map((s) => [s.id, s.name])),
+    [],
+  );
   // The day's sales, so a mis-key can be reversed from the screen where it is
   // actually noticed: the drawer disagrees and the owner comes looking here.
   const daySales = useLiveQuery(
@@ -102,6 +106,15 @@ export default function ClosingPage() {
       }
       if (totals!.spentFromMpesa > 0) {
         lines.push(`  from M-Pesa ${money(totals!.spentFromMpesa)}`);
+      }
+    }
+    if (totals!.suppliersFromTill > 0 || totals!.suppliersFromMpesa > 0) {
+      lines.push("", "Paid to suppliers:");
+      if (totals!.suppliersFromTill > 0) {
+        lines.push(`  from till   ${money(totals!.suppliersFromTill)}`);
+      }
+      if (totals!.suppliersFromMpesa > 0) {
+        lines.push(`  from M-Pesa ${money(totals!.suppliersFromMpesa)}`);
       }
     }
     if (totals!.repaidCash > 0 || totals!.repaidMpesa > 0) {
@@ -346,6 +359,40 @@ export default function ClosingPage() {
         </div>
       )}
 
+      {/* Stock paid for out of the drawer. Same reason as expenses: without
+          it, paying the delivery driver from the till reads as a shortfall. */}
+      {totals.supplierPayments.length > 0 && (
+        <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
+          <h2 className="text-lg font-bold">Paid to suppliers today</h2>
+          <p className="mb-2 text-sm text-muted">
+            Stock, not expenses. Expected cash below already allows for money from the till.
+          </p>
+          <dl className="flex flex-col gap-1">
+            {totals.suppliersFromTill > 0 && (
+              <Row label="From the till" value={<Money value={totals.suppliersFromTill} />} />
+            )}
+            {totals.suppliersFromMpesa > 0 && (
+              <Row label="From shop M-Pesa" value={<Money value={totals.suppliersFromMpesa} />} />
+            )}
+          </dl>
+          <ul className="mt-2 flex flex-col divide-y divide-line border-t border-line">
+            {totals.supplierPayments.map((p) => (
+              <li key={p.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                <span className="min-w-0 truncate">
+                  {(p.supplier_id && supplierNames?.get(p.supplier_id)) || "Cash purchase"}
+                  <span className="text-muted">
+                    {" "}
+                    · {p.paid_from === "till_cash" ? "till" : p.paid_from === "mpesa" ? "M-Pesa" : "own pocket / bank"}
+                    {p.purchase_id ? " · with delivery" : ""}
+                  </span>
+                </span>
+                <span className="tabular shrink-0">{money(p.amount)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* The day's sales. Owner-only refunding, enforced by RLS as well as by
           this button not being rendered. */}
       {daySales && daySales.length > 0 && (
@@ -428,6 +475,8 @@ export default function ClosingPage() {
             ` ${money(totals.refundedCash)} was handed back on a refund, so expected is lower by that much.`}
           {totals.spentFromTill > 0 &&
             ` ${money(totals.spentFromTill)} was paid out of the till for expenses, so expected is lower by that too.`}
+          {totals.suppliersFromTill > 0 &&
+            ` ${money(totals.suppliersFromTill)} was paid to suppliers from the till, so expected is lower by that as well.`}
         </p>
 
         <Input

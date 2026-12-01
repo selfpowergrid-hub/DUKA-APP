@@ -165,7 +165,7 @@ export default function ReportsPage() {
           between, not a second summary. The chosen period travels with each
           link, so a drill-down never silently reports a different week from
           the one on screen. */}
-      <div className="no-print mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="no-print mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
         <DetailLink
           href={`/reports/products?period=${kind}&end=${endDate}`}
           title="Products"
@@ -182,6 +182,12 @@ export default function ReportsPage() {
           hint="Down to net profit"
         />
         <DetailLink href="/expenses" title="Expenses" hint="Rent, wages, transport" />
+        <DetailLink
+          href={`/reports/purchases?period=${kind}&end=${endDate}`}
+          title="Purchases"
+          hint="Stock bought, how paid"
+        />
+        <DetailLink href="/reports/suppliers" title="Supplier balances" hint="What the shop owes" />
         {/* Only for a shop that actually dispenses. A duka would never open
             this, and a permanent link to an empty register teaches people to
             ignore links. */}

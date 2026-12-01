@@ -127,6 +127,29 @@ revenue therefore diverge in time, which is correct and is what the debt ledger 
 
 ---
 
+## 2b. Suppliers, purchases and supplier balances
+
+**Status: BUILT** (migration `0016`), on an explicit request from the owner for a purchases report
+and supplier balances. The original brief listed "suppliers or purchase orders" as out of scope;
+this records that the line moved, and why, so it stays a decision rather than drift. See the
+"Suppliers, purchases and what the shop owes" section of the [README](../README.md).
+
+The reason it earned its place beyond the reports: paying a supplier from the till left the drawer
+short with nothing to explain it — the same failure as an unrecorded expense. Supplier payments now
+carry `paid_from` and Closing allows for them.
+
+### Left undone deliberately
+
+- **Purchase orders** (ordering goods not yet delivered). A duka buys from the van or the
+  wholesaler's counter; an order that is not stock and not money has nowhere honest to sit yet.
+- **Credit notes / returns to a supplier.** Real, and the next thing likely to be asked for. It
+  needs a decision on whether returned stock leaves at the delivery's cost or the current average.
+- **Editing a saved purchase.** Its stock has already moved; correcting it is an adjustment, and
+  the money side needs the credit note above.
+- **Bank as a payment source** beyond "own pocket or bank", at the owner's request.
+
+---
+
 ## 3. Shift-level cash counts
 
 **Status:** raised by the reports research. Not agreed, not built.

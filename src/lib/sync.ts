@@ -150,6 +150,15 @@ export function describeEntry(entry: OutboxEntry): string {
     case "expense":
       return `Expense of KES ${Math.round(Number(p.amount ?? 0)).toLocaleString("en-KE")}` +
         (p.category ? ` (${String(p.category)})` : "");
+    case "supplier":
+      return `Supplier "${String(p.name ?? "")}"`;
+    case "purchase": {
+      const pur = p.purchase as { total?: number; invoice_ref?: string | null } | undefined;
+      return `Purchase of KES ${Math.round(Number(pur?.total ?? 0)).toLocaleString("en-KE")}` +
+        (pur?.invoice_ref ? ` (${pur.invoice_ref})` : "");
+    }
+    case "supplier_payment":
+      return `Supplier payment of KES ${Math.round(Number(p.amount ?? 0)).toLocaleString("en-KE")}`;
   }
 }
 
@@ -335,6 +344,28 @@ async function pushEntry(entry: OutboxEntry): Promise<void> {
       if (error) throw new Error(error.message);
       return;
     }
+    case "supplier": {
+      const { error } = await sb.rpc("sync_supplier", { p_supplier: payload });
+      if (error) throw new Error(error.message);
+      return;
+    }
+    case "purchase": {
+      // The purchase, its restock lines and any money handed over with it, in
+      // one server transaction — see sync_purchase.
+      const body = payload as { purchase: unknown; lines: unknown; payment: unknown };
+      const { error } = await sb.rpc("sync_purchase", {
+        p_purchase: body.purchase,
+        p_lines: body.lines,
+        p_payment: body.payment ?? null,
+      });
+      if (error) throw new Error(error.message);
+      return;
+    }
+    case "supplier_payment": {
+      const { error } = await sb.rpc("sync_supplier_payment", { p_payment: payload });
+      if (error) throw new Error(error.message);
+      return;
+    }
     case "refund": {
       const body = payload as { refund: unknown; movements: unknown };
       const { error } = await sb.rpc("sync_refund", {
@@ -384,7 +415,23 @@ export function isPermanent(message: string): boolean {
     m.includes("invalid input syntax") ||
     m.includes("violates not-null") ||
     m.includes("row-level security") ||
-    m.includes("duplicate key value violates unique constraint")
+    m.includes("duplicate key value violates unique constraint") ||
+    // The app was deployed before the database migration it needs. Retrying
+    // at network speed would stall every SALE queued behind this entry, so it
+    // steps aside like any parked entry — which still retries every few
+    // minutes, and so sends itself the moment the migration lands.
+    isMissingMigration(m)
+  );
+}
+
+/** "Could not find the function / table …" — a migration has not been run yet. */
+export function isMissingMigration(message: string): boolean {
+  const m = message.toLowerCase();
+  return (
+    m.includes("could not find the function") ||
+    m.includes("could not find the table") ||
+    m.includes("pgrst202") ||
+    m.includes("pgrst205")
   );
 }
 
@@ -396,6 +443,9 @@ export function isPermanent(message: string): boolean {
 export function describeSyncError(message: string): string {
   const raw = message.replace(/^rejected:\s*/i, "");
   const m = raw.toLowerCase();
+  if (isMissingMigration(m)) {
+    return "The shop's database needs an update before this can be sent (see supabase/check_migrations.sql). It is kept safe and will send by itself once the update is run — do not discard it.";
+  }
   if (m.includes("row-level security")) {
     return "This device tried to save something only the shop owner is allowed to change.";
   }
@@ -630,7 +680,19 @@ async function pullRecentActivity(session: Session) {
   // Movements are keyed by created_at, not business_date.
   const sinceTs = new Date(Date.now() - HISTORY_DAYS * 86_400_000).toISOString();
 
-  const [sales, counts, movements, debts, reminders, refunds, expenses, dispensing] =
+  const [
+    sales,
+    counts,
+    movements,
+    debts,
+    reminders,
+    refunds,
+    expenses,
+    dispensing,
+    suppliers,
+    purchases,
+    supplierPayments,
+  ] =
     await Promise.all([
     // Every one of these goes through selectAll: a bare query is silently cut
     // at 1,000 rows, and the rows it loses are the newest ones.
@@ -677,6 +739,13 @@ async function pullRecentActivity(session: Session) {
         .eq("shop_id", session.shop_id)
         .gte("business_date", since),
     ),
+    // Suppliers, purchases and supplier payments are pulled WHOLE, like the
+    // debt ledger: what a supplier is owed is every purchase less every
+    // payment, ever, and a windowed pull would silently forgive old balances.
+    // Volume is small — a delivery or two a week, not a hundred sales a day.
+    selectAll((q) => q.from("suppliers").select("*").eq("shop_id", session.shop_id)),
+    selectAll((q) => q.from("purchases").select("*").eq("shop_id", session.shop_id)),
+    selectAll((q) => q.from("supplier_payments").select("*").eq("shop_id", session.shop_id)),
   ]);
   if (sales.error) throw new Error(sales.error.message);
   if (counts.error) throw new Error(counts.error.message);
@@ -684,6 +753,45 @@ async function pullRecentActivity(session: Session) {
   if (debts.error) throw new Error(debts.error.message);
   if (!dispensing.error && dispensing.data?.length) {
     await db.dispensing_records.bulkPut(dispensing.data as never);
+  }
+  // Optional, like expenses: a database without migration 0016 yet must still
+  // sync everything else. Each skips rows this device has not sent yet, so a
+  // pull can never mark something as synced that is still in the outbox.
+  if (!suppliers.error && suppliers.data.length) {
+    const pending = new Set(
+      (await db.outbox.where("kind").equals("supplier").toArray()).map((e) => e.entity_id),
+    );
+    await db.suppliers.bulkPut(
+      (suppliers.data as Array<Record<string, unknown>>).filter(
+        (r) => !pending.has(r.id as string),
+      ) as never,
+    );
+  }
+  if (!purchases.error && purchases.data.length) {
+    const pending = new Set(
+      (await db.outbox.where("kind").equals("purchase").toArray()).map((e) => e.entity_id),
+    );
+    await db.purchases.bulkPut(
+      (purchases.data as Array<Record<string, unknown>>).filter(
+        (r) => !pending.has(r.id as string),
+      ) as never,
+    );
+  }
+  if (!supplierPayments.error && supplierPayments.data.length) {
+    const pendingIds = new Set(
+      (
+        await db.outbox.where("kind").anyOf("supplier_payment", "purchase").toArray()
+      ).flatMap((e) => {
+        if (e.kind === "supplier_payment") return [e.entity_id];
+        const pay = (e.payload as { payment?: { id: string } | null }).payment;
+        return pay ? [pay.id] : [];
+      }),
+    );
+    await db.supplier_payments.bulkPut(
+      (supplierPayments.data as Array<Record<string, unknown>>).filter(
+        (r) => !pendingIds.has(r.id as string),
+      ) as never,
+    );
   }
   if (!expenses.error && expenses.data?.length) {
     const pendingExpenseIds = new Set(
@@ -736,12 +844,20 @@ async function pullRecentActivity(session: Session) {
     // Same rule as sales: never overwrite a local row still waiting in the
     // outbox, or we would mark something synced that has not been sent.
     const pendingMovementIds = new Set(
-      (await db.outbox.where("kind").anyOf("movement", "sale", "new_product").toArray()).flatMap(
+      (
+        await db.outbox
+          .where("kind")
+          .anyOf("movement", "sale", "new_product", "purchase")
+          .toArray()
+      ).flatMap(
         (e) => {
           const p = e.payload as Record<string, unknown>;
           if (e.kind === "movement") return [p.id as string];
           if (e.kind === "sale") {
             return ((p.movements ?? []) as Array<{ id: string }>).map((m) => m.id);
+          }
+          if (e.kind === "purchase") {
+            return ((p.lines ?? []) as Array<{ id: string }>).map((l) => l.id);
           }
           const opening = p.opening as { id: string } | null | undefined;
           return opening ? [opening.id] : [];
@@ -983,6 +1099,11 @@ function collectProductIds(entry: OutboxEntry, into: Set<string>) {
   } else if (entry.kind === "new_product") {
     const product = p.product as { id: string } | undefined;
     if (product) into.add(product.id);
+  } else if (entry.kind === "purchase") {
+    // A delivery moves stock, so its products must be re-read in the same
+    // transaction that clears the outbox — or they would count twice.
+    const lines = (p.lines ?? []) as Array<{ product_id: string }>;
+    lines.forEach((l) => into.add(l.product_id));
   }
 }
 

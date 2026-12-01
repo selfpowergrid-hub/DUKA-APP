@@ -422,8 +422,67 @@ export interface StockMovement {
    * a guess would be inventing history.
    */
   batch_id: string | null;
+  /**
+   * The delivery this restock line belongs to. Optional because every
+   * movement written before suppliers existed, and every plain restock since,
+   * has none.
+   */
+  purchase_id?: string | null;
   note: string | null;
   note_ref: string | null;
+  created_at: string;
+  synced_at: string | null;
+}
+
+/** Someone the shop buys stock from. Soft-deleted, never removed. */
+export interface Supplier {
+  id: string;
+  shop_id: string;
+  name: string;
+  phone: string | null;
+  note: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * One delivery / invoice. Its lines are `restock` stock movements carrying
+ * `purchase_id`, so stock and average cost move exactly as for a restock.
+ *
+ * Deliberately NOT an expense: stock reaches profit as cost of goods when it
+ * sells, and booking the purchase as an expense too would count it twice.
+ */
+export interface Purchase {
+  id: string;
+  shop_id: string;
+  user_id: string;
+  /** Null for a cash purchase with no account, which must be paid in full. */
+  supplier_id: string | null;
+  invoice_ref: string | null;
+  total: number;
+  note: string | null;
+  business_date: string;
+  created_at: string;
+  synced_at: string | null;
+}
+
+/**
+ * Money that left the shop for a supplier. `paid_from` means exactly what it
+ * means on an expense: till cash lowers expected cash at Closing, M-Pesa lowers
+ * expected M-Pesa, `other` touches neither.
+ */
+export interface SupplierPayment {
+  id: string;
+  shop_id: string;
+  user_id: string;
+  supplier_id: string | null;
+  /** Set when handed over with a delivery; null for a later payment. */
+  purchase_id: string | null;
+  amount: number;
+  paid_from: ExpenseSource;
+  note: string | null;
+  business_date: string;
   created_at: string;
   synced_at: string | null;
 }
@@ -491,7 +550,13 @@ export type OutboxKind =
   /** A batch of stock: its number and, crucially, its expiry date. */
   | "batch"
   /** Money spent that is not stock. Counts against profit, and often the drawer. */
-  | "expense";
+  | "expense"
+  /** A supplier record, created or edited. Never money. */
+  | "supplier"
+  /** A delivery: the purchase, its restock lines and any money paid with it, in one. */
+  | "purchase"
+  /** Money paid to a supplier against their balance, after the delivery. */
+  | "supplier_payment";
 
 /**
  * Outbox kinds that represent money. Discarding one of these means a sale or a
@@ -499,7 +564,13 @@ export type OutboxKind =
  * device it simply does not exist. They are archived, never deleted, and the
  * confirmation names the amount.
  */
-export const MONEY_KINDS: OutboxKind[] = ["sale", "debt_entry", "refund"];
+export const MONEY_KINDS: OutboxKind[] = [
+  "sale",
+  "debt_entry",
+  "refund",
+  "purchase",
+  "supplier_payment",
+];
 
 /**
  * An outbox entry the shop gave up on sending.

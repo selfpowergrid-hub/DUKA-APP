@@ -35,7 +35,8 @@ Create a project at [supabase.com](https://supabase.com), then in **SQL Editor**
 16. `supabase/migrations/0013_expenses.sql` — running costs, and the drawer effect
 17. `supabase/migrations/0014_dispensing_records.sql` — the prescription-only register
 18. `supabase/migrations/0015_staff_management.sql` — staff roster, revoke/remove, email auto-confirm
-19. `supabase/seed.sql` — 20 realistic duka products with opening stock
+19. `supabase/migrations/0016_suppliers_and_purchases.sql` — suppliers, purchases, supplier payments
+20. `supabase/seed.sql` — 20 realistic duka products with opening stock
 
 **0003a/0003b, 0007a/0007b and 0009a/0009b must each be run as two separate statements**, not pasted
 together: a new enum value cannot be used in the transaction that adds it, and the `b` file's
@@ -470,6 +471,55 @@ after it, so it has to be fixable — but the original stays visible, struck thr
 expense that can be silently rewritten is an expense nobody can audit. The guarantee is a column
 grant rather than a convention: only `voided_at`, `void_reason` and `updated_at` are grantable, so
 no client can move the amount whatever it sends.
+
+## Suppliers, purchases and what the shop owes
+
+Migration `0016`. Owner only throughout. Reached from **Manage** — a control panel on the desktop
+rail, and the grid icon in the phone header — which gathers everything an owner sets up or looks
+after: suppliers, purchases, products, stock, customers, expenses, settings and the two reports
+below.
+
+**A purchase is a delivery, and its lines are restocks.** `purchases` holds the invoice (supplier,
+invoice number, date, total); each line is an ordinary `restock` stock movement carrying
+`purchase_id`. Quantity and weighted-average cost are therefore maintained by the same
+`apply_stock_movement()` trigger as a single restock — there is no second stock path to drift. The
+total is checked against the sum of the lines on the server, because two independent figures
+eventually disagree.
+
+**One outbox entry, one server transaction.** `sync_purchase` takes the purchase, its lines and any
+money handed over with it together. Three separate writes could land a balance with no goods, or
+goods nobody owes for. Replays are `ON CONFLICT DO NOTHING`, and pending purchase lines count in
+the on-screen stock immediately, exactly like a restock recorded offline.
+
+**What a supplier is owed is derived, never stored**: every purchase less every payment, over all
+time. Like the customer debt ledger it is pulled whole, not windowed to 62 days — a windowed
+balance would silently forgive old debt. Ageing applies payments to the oldest deliveries first,
+which is how a supplier's own statement reads, so the two can be compared line for line.
+
+**The drawer.** A supplier payment carries `paid_from` with exactly the expense meaning: till cash
+lowers expected cash at Closing, shop M-Pesa lowers expected M-Pesa, own pocket or bank touches
+neither. Paying the delivery driver from the till used to leave the count short with nothing to
+explain it. Closing now lists supplier payments and says expected cash already allows for them.
+
+**Not an expense, and absent from P&L by design.** Stock reaches profit as cost of goods when it
+sells; booking the purchase as an expense too would count it twice. The purchases report is about
+cash and stock, not margin.
+
+A purchase with **no supplier** (a cash buy at the market) must be fully paid — there is no account
+to owe on — and both the client and `sync_purchase` refuse otherwise. Paying more than the invoice
+*at delivery* is refused; paying a balance ahead later is allowed and shows as "paid ahead".
+
+**Two reports.** *Purchases* (day/week/month): bought, paid at delivery, added to balances, and —
+kept separate on purpose — all payments to suppliers in the period, which also clear older
+balances; then by supplier, by product and each delivery with its lines. *Supplier balances*:
+what is owed, to whom, in 0–30 / 31–60 / 61–90 / 90+ day buckets.
+
+**Not built yet:** credit notes or returns to a supplier, editing a saved purchase (its stock has
+already moved — correct the count with Adjust stock), and purchase orders for goods not yet
+delivered.
+
+`test:schema` covers the server rules (replays, cost, ownership, cross-shop refusal, append-only);
+`test:suppliers` covers the offline path, balances, ageing, Closing and the report.
 
 ## Batches and expiry (running this in a chemist)
 
@@ -1017,7 +1067,7 @@ the rest of the schema.
 
 ## Deliberately not built
 
-Suppliers or purchase orders · barcode scanning · multi-branch · discounts or promotions ·
+Purchase orders (ordering ahead) · supplier credit notes · barcode scanning · multi-branch · discounts or promotions ·
 VAT or eTIMS · M-Pesa Daraja / STK Push · receipt printers · charts and
 dashboards · dark mode · multi-currency · CSV import/export · SMS gateway.
 

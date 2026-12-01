@@ -36,6 +36,7 @@ const MIGRATIONS = [
   "0013_expenses.sql",
   "0014_dispensing_records.sql",
   "0015_staff_management.sql",
+  "0016_suppliers_and_purchases.sql",
 ];
 
 const db = new PGlite();
@@ -2259,6 +2260,186 @@ try {
 expect("a recorded sale cannot be deleted", delRefused);
 
 await db.exec("reset role;");
+
+// =========================================================================
+// 0016 — suppliers, purchases, supplier payments
+// =========================================================================
+{
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+  const rpc = async (uid, sql, args) => {
+    await db.exec("set role authenticated;");
+    try {
+      return await as(uid, () => q(sql, args.map((a) => JSON.stringify(a))));
+    } finally {
+      await db.exec("reset role;");
+    }
+  };
+  const refused = async (uid, sql, args) => {
+    try {
+      await rpc(uid, sql, args);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const SUP = "5a991e00-0000-4000-8000-000000000001";
+  const supplier = { id: SUP, name: "Bidco Distributor", phone: "0711000000", is_active: true, created_at: now, updated_at: now };
+
+  await rpc(owner, "select public.sync_supplier($1::jsonb)", [supplier]);
+  expect(
+    "an owner can add a supplier",
+    Number((await q("select count(*) c from public.suppliers where id=$1", [SUP])).rows[0].c) === 1,
+  );
+  expect(
+    "an attendant cannot add a supplier",
+    await refused(att, "select public.sync_supplier($1::jsonb)", [
+      { ...supplier, id: "5a991e00-0000-4000-8000-000000000002" },
+    ]),
+  );
+  // Another shop's owner replaying our id must not rename our supplier.
+  await rpc(other, "select public.sync_supplier($1::jsonb)", [
+    { ...supplier, name: "Hijacked", updated_at: new Date(Date.now() + 60000).toISOString() },
+  ]).catch(() => {});
+  expect(
+    "another shop cannot rename this shop's supplier",
+    (await q("select name from public.suppliers where id=$1", [SUP])).rows[0].name === "Bidco Distributor",
+  );
+
+  // A fresh product, so earlier quantity assertions are untouched.
+  const oil = (
+    await q(
+      `insert into public.products (shop_id, name, unit, buying_price, selling_price, low_stock_threshold)
+       values ($1,'Elianto 1L','pc',100,150,5) returning id`,
+      [shop],
+    )
+  ).rows[0].id;
+
+  const PUR = "90c4a5e0-0000-4000-8000-000000000001";
+  const purchase = { id: PUR, supplier_id: SUP, invoice_ref: "INV-77", total: 1200, business_date: today, created_at: now };
+  const lines = [
+    { id: "90c4a5e0-0000-4000-8000-0000000000a1", product_id: oil, delta: 10, buying_price: 120, total_cost: 1200 },
+  ];
+  const payNow = { id: "90c4a5e0-0000-4000-8000-0000000000b1", amount: 500, paid_from: "till_cash" };
+  const callPurchase = (uid, p, l, pay) =>
+    rpc(uid, "select public.sync_purchase($1::jsonb, $2::jsonb, $3::jsonb)", [p, l, pay]);
+
+  for (let i = 0; i < 3; i++) await callPurchase(owner, purchase, lines, payNow);
+  const after = (
+    await q(
+      `select (select count(*) from public.purchases where id=$1) p,
+              (select count(*) from public.stock_movements where purchase_id=$1) m,
+              (select count(*) from public.supplier_payments where purchase_id=$1) pay,
+              (select quantity from public.products where id=$2) qty,
+              (select buying_price from public.products where id=$2) cost,
+              (select note_ref from public.stock_movements where purchase_id=$1 limit 1) ref`,
+      [PUR, oil],
+    )
+  ).rows[0];
+  expect("a purchase lands once however often it is replayed", Number(after.p) === 1 && Number(after.m) === 1 && Number(after.pay) === 1, JSON.stringify(after));
+  expect("a purchase line raises stock exactly once", Number(after.qty) === 10, `qty=${after.qty}`);
+  expect("a purchase line feeds the weighted-average cost", Number(after.cost) === 120, `cost=${after.cost}`);
+  expect("each line carries the invoice number", after.ref === "INV-77");
+
+  const balance = async () =>
+    Number(
+      (
+        await q(
+          `select coalesce((select sum(total) from public.purchases where supplier_id=$1),0)
+                - coalesce((select sum(amount) from public.supplier_payments where supplier_id=$1),0) b`,
+          [SUP],
+        )
+      ).rows[0].b,
+    );
+  expect("bought 1,200 and paid 500 leaves 700 owed", (await balance()) === 700, `balance=${await balance()}`);
+
+  await rpc(owner, "select public.sync_supplier_payment($1::jsonb)", [
+    { id: "90c4a5e0-0000-4000-8000-0000000000b2", supplier_id: SUP, amount: 300, paid_from: "mpesa", business_date: today, created_at: now },
+  ]);
+  expect("a later payment brings it to 400", (await balance()) === 400, `balance=${await balance()}`);
+
+  const fresh = (n) => ({ ...purchase, id: `90c4a5e0-0000-4000-8000-00000000010${n}` });
+  const freshLine = (n, cost = 1200) => [{ ...lines[0], id: `90c4a5e0-0000-4000-8000-00000000020${n}`, total_cost: cost }];
+
+  expect(
+    "a total that does not match its lines is refused",
+    await refused(owner, "select public.sync_purchase($1::jsonb, $2::jsonb, $3::jsonb)", [fresh(1), freshLine(1, 999), null]),
+  );
+  expect(
+    "a purchase with no supplier must be paid in full",
+    await refused(owner, "select public.sync_purchase($1::jsonb, $2::jsonb, $3::jsonb)", [
+      { ...fresh(2), supplier_id: null }, freshLine(2), { ...payNow, id: "90c4a5e0-0000-4000-8000-0000000000b3", amount: 100 },
+    ]),
+  );
+  let cashPurchaseOk = true;
+  try {
+    await callPurchase(owner, { ...fresh(3), supplier_id: null }, freshLine(3), { ...payNow, id: "90c4a5e0-0000-4000-8000-0000000000b4", amount: 1200 });
+  } catch {
+    cashPurchaseOk = false;
+  }
+  expect("a fully paid purchase with no supplier is accepted", cashPurchaseOk);
+  expect(
+    "paying more than the invoice at delivery is refused",
+    await refused(owner, "select public.sync_purchase($1::jsonb, $2::jsonb, $3::jsonb)", [
+      fresh(4), freshLine(4), { ...payNow, id: "90c4a5e0-0000-4000-8000-0000000000b5", amount: 5000 },
+    ]),
+  );
+  expect(
+    "an attendant cannot record a purchase",
+    await refused(att, "select public.sync_purchase($1::jsonb, $2::jsonb, $3::jsonb)", [fresh(5), freshLine(5), null]),
+  );
+  expect(
+    "another shop cannot buy against this shop's supplier",
+    await refused(other, "select public.sync_purchase($1::jsonb, $2::jsonb, $3::jsonb)", [fresh(6), freshLine(6), null]),
+  );
+  expect(
+    "another shop cannot add stock to this shop's product",
+    await refused(other, "select public.sync_purchase($1::jsonb, $2::jsonb, $3::jsonb)", [
+      { ...fresh(7), supplier_id: null }, freshLine(7), { ...payNow, id: "90c4a5e0-0000-4000-8000-0000000000b6", amount: 1200 },
+    ]),
+  );
+  expect(
+    "an attendant cannot pay a supplier",
+    await refused(att, "select public.sync_supplier_payment($1::jsonb)", [
+      { id: "90c4a5e0-0000-4000-8000-0000000000b7", supplier_id: SUP, amount: 10, paid_from: "till_cash", business_date: today, created_at: now },
+    ]),
+  );
+
+  let shapeRefused = false;
+  try {
+    await q(
+      `insert into public.stock_movements (id, shop_id, product_id, user_id, delta, reason, purchase_id, created_at)
+       values (gen_random_uuid(), $1, $2, $3, -1, 'damage', $4, now())`,
+      [shop, oil, owner, PUR],
+    );
+  } catch {
+    shapeRefused = true;
+  }
+  expect("only a restock can belong to a purchase", shapeRefused);
+
+  await db.exec("set role authenticated;");
+  const otherView = (
+    await as(other, () =>
+      q(`select (select count(*) from public.suppliers) s,
+                (select count(*) from public.purchases) p,
+                (select count(*) from public.supplier_payments) pay`),
+    )
+  ).rows[0];
+  let deleteRefused = false;
+  try {
+    await as(owner, () => q("delete from public.purchases where id=$1", [PUR]));
+    deleteRefused = Number((await q("select count(*) c from public.purchases where id=$1", [PUR])).rows[0].c) === 1;
+  } catch {
+    deleteRefused = true;
+  }
+  await db.exec("reset role;");
+  expect(
+    "another shop sees none of this shop's suppliers, purchases or payments",
+    Number(otherView.s) === 0 && Number(otherView.p) === 0 && Number(otherView.pay) === 0,
+    JSON.stringify(otherView),
+  );
+  expect("a recorded purchase cannot be deleted", deleteRefused);
+}
 
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

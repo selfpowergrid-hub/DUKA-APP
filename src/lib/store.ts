@@ -36,10 +36,11 @@ import type {
   SaleItem,
   Session,
   StockMovement,
+  SupplierPayment,
   Unit,
 } from "./types";
 
-function uuid(): string {
+export function uuid(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   // Fallback for older Android WebViews without crypto.randomUUID
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
@@ -49,13 +50,13 @@ function uuid(): string {
   });
 }
 
-async function requireSession(): Promise<Session> {
+export async function requireSession(): Promise<Session> {
   const s = await metaGet<Session>(META_KEYS.session);
   if (!s) throw new Error("Not signed in");
   return s;
 }
 
-function round2(n: number): number {
+export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
@@ -97,6 +98,11 @@ export async function pendingDeltas(): Promise<Map<string, number>> {
       const opening = p.opening as { delta: number } | null | undefined;
       const product = p.product as { id: string } | undefined;
       if (opening && product) add(product.id, Number(opening.delta));
+    } else if (e.kind === "purchase") {
+      // A delivery recorded offline must show on the shelf at once, exactly
+      // as a single restock does — or the owner records it twice.
+      const lines = (p.lines ?? []) as Array<{ product_id: string; delta: number }>;
+      lines.forEach((l) => add(l.product_id, l.delta));
     }
   }
   return map;
@@ -1711,6 +1717,17 @@ export interface DayTotals {
   spentFromMpesa: number;
   /** Every live expense today, for the Closing breakdown. */
   expenses: Expense[];
+  /**
+   * Paid to suppliers out of the till today — at a delivery or against an
+   * old balance. Exactly like an expense from the till: the drawer is lighter
+   * and expected cash must say so. Not an expense, though: stock reaches profit
+   * as cost of goods when it sells.
+   */
+  suppliersFromTill: number;
+  /** Paid to suppliers from the shop's M-Pesa. Lowers expected M-Pesa. */
+  suppliersFromMpesa: number;
+  /** Every supplier payment today, for the Closing breakdown. */
+  supplierPayments: SupplierPayment[];
   /** Everything reversed today, including credit reversals. Not all money. */
   refundedTotal: number;
   /**
@@ -1725,12 +1742,19 @@ export interface DayTotals {
 }
 
 export async function dayTotals(date: string): Promise<DayTotals> {
-  const [sales, debtEntries, refunds, expenseRows] = await Promise.all([
+  const [sales, debtEntries, refunds, expenseRows, supplierPayments] = await Promise.all([
     db.sales.where("business_date").equals(date).toArray(),
     db.debt_entries.where("business_date").equals(date).toArray(),
     db.refunds.where("business_date").equals(date).toArray(),
     db.expenses.where("business_date").equals(date).toArray(),
+    db.supplier_payments.where("business_date").equals(date).toArray(),
   ]);
+  const suppliersFromTill = supplierPayments
+    .filter((p) => p.paid_from === "till_cash")
+    .reduce((t, p) => t + p.amount, 0);
+  const suppliersFromMpesa = supplierPayments
+    .filter((p) => p.paid_from === "mpesa")
+    .reduce((t, p) => t + p.amount, 0);
 
   // A voided expense stays in the record but counts for nothing.
   const liveExpenses = expenseRows.filter((e) => !e.voided_at);
@@ -1801,7 +1825,14 @@ export async function dayTotals(date: string): Promise<DayTotals> {
     spentFromTill: round2(spentFromTill),
     spentFromMpesa: round2(spentFromMpesa),
     expenses: liveExpenses.sort((a, b) => a.created_at.localeCompare(b.created_at)),
-    expectedCash: round2(cash + repaidCash + paidAtTillCash - refundedCash - spentFromTill),
-    expectedMpesa: round2(mpesa + repaidMpesa + paidAtTillMpesa - spentFromMpesa),
+    suppliersFromTill: round2(suppliersFromTill),
+    suppliersFromMpesa: round2(suppliersFromMpesa),
+    supplierPayments: supplierPayments.sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    expectedCash: round2(
+      cash + repaidCash + paidAtTillCash - refundedCash - spentFromTill - suppliersFromTill,
+    ),
+    expectedMpesa: round2(
+      mpesa + repaidMpesa + paidAtTillMpesa - spentFromMpesa - suppliersFromMpesa,
+    ),
   };
 }

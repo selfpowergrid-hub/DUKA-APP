@@ -168,6 +168,18 @@ with checks as (
      and exists (select 1 from pg_proc p
                    join pg_namespace n on n.oid = p.pronamespace
                   where n.nspname='public' and p.proname='remove_attendant')
+
+  union all
+  select '0016_suppliers_and_purchases', 'suppliers, purchases, supplier payments',
+         to_regclass('public.suppliers') is not null
+     and to_regclass('public.purchases') is not null
+     and to_regclass('public.supplier_payments') is not null
+     and exists (select 1 from information_schema.columns
+                  where table_schema='public' and table_name='stock_movements'
+                    and column_name='purchase_id')
+     and exists (select 1 from pg_proc p
+                   join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='sync_purchase')
 )
 
 select

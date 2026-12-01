@@ -20,7 +20,15 @@ import { signOut } from "@/lib/auth";
  * Nothing in the shell is under 44px — `test:responsive` checks.
  */
 
-type IconName = "sell" | "products" | "debts" | "closing" | "reports" | "help" | "signout";
+type IconName =
+  | "sell"
+  | "products"
+  | "debts"
+  | "closing"
+  | "reports"
+  | "manage"
+  | "help"
+  | "signout";
 
 const TABS: Array<{ href: string; label: string; icon: IconName }> = [
   { href: "/sell", label: "Sell", icon: "sell" },
@@ -69,6 +77,14 @@ function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: str
       <>
         <path d="M4 4v16h16" />
         <path d="M8 16v-4M12 16V8M16 16v-6" />
+      </>
+    ),
+    manage: (
+      <>
+        <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+        <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+        <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+        <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
       </>
     ),
     help: (
@@ -123,8 +139,19 @@ function ShopMark({ name, className = "h-9 w-9 text-base" }: { name: string; cla
 }
 
 function isActive(pathname: string, href: string) {
-  return pathname === href || pathname.startsWith(`${href}/`);
+  const under = (h: string) => pathname === h || pathname.startsWith(`${h}/`);
+  // Suppliers and purchases are reached from the control panel, so it stays
+  // lit while the owner is inside them.
+  if (href === "/manage") return under("/manage") || under("/suppliers") || under("/purchases");
+  return under(href);
 }
+
+/** Owner-only, and on the desktop rail only — a sixth phone tab would not fit. */
+const MANAGE_TAB: { href: string; label: string; icon: IconName } = {
+  href: "/manage",
+  label: "Manage",
+  icon: "manage",
+};
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -138,6 +165,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (t.href === "/reports" && !isOwner) return false;
     return true;
   });
+  const railTabs = isOwner ? [...visibleTabs, MANAGE_TAB] : visibleTabs;
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -172,7 +200,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             Menu
           </p>
           <ul className="flex flex-col gap-1">
-            {visibleTabs.map((t) => {
+            {railTabs.map((t) => {
               const active = isActive(pathname, t.href);
               return (
                 <li key={t.href}>
@@ -254,13 +282,29 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Link>
             <span className="flex shrink-0 items-center gap-1">
               <SyncIndicator />
-              <Link
-                href="/help"
-                aria-label="Help"
-                className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:text-ink"
-              >
-                <Icon name="help" />
-              </Link>
+              {/* The header has room for one icon. Owners get the control
+                  panel — Help is one tap further, as a tile inside it.
+                  Cashiers, who never manage anything, keep Help here. */}
+              {isOwner ? (
+                <Link
+                  href="/manage"
+                  aria-label="Manage"
+                  aria-current={isActive(pathname, "/manage") ? "page" : undefined}
+                  className={`flex h-11 w-11 items-center justify-center rounded-full hover:text-ink ${
+                    isActive(pathname, "/manage") ? "bg-brand-soft text-brand-dark" : "text-muted"
+                  }`}
+                >
+                  <Icon name="manage" />
+                </Link>
+              ) : (
+                <Link
+                  href="/help"
+                  aria-label="Help"
+                  className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:text-ink"
+                >
+                  <Icon name="help" />
+                </Link>
+              )}
               <button
                 type="button"
                 onClick={handleSignOut}

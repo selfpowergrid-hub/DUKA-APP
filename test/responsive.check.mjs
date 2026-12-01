@@ -194,8 +194,64 @@ const PRODUCT_IMAGES = PRODUCTS.filter((p) => PHOTO_NAMES.includes(p.name)).map(
   synced_at: now,
 }));
 
+// Suppliers and a part-paid delivery, so Manage, Suppliers and both supplier
+// reports render with real rows rather than their empty states.
+const SUPPLIERS = [
+  { id: "00000000-0000-4000-8000-00000000f001", name: "Bidco Distributor", phone: "0711 000 000", note: "Mafuta, sabuni" },
+  { id: "00000000-0000-4000-8000-00000000f002", name: "Mumias Wholesale", phone: null, note: null },
+].map((s) => ({ ...s, shop_id: SESSION.shop_id, is_active: true, created_at: now, updated_at: now }));
+
+const PURCHASE_ID = "00000000-0000-4000-8000-00000000f101";
+const purchaseDay = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+const PURCHASES = [
+  {
+    id: PURCHASE_ID,
+    shop_id: SESSION.shop_id,
+    user_id: SESSION.user_id,
+    supplier_id: SUPPLIERS[0].id,
+    invoice_ref: "INV-2291",
+    total: 4350,
+    note: null,
+    business_date: purchaseDay,
+    created_at: now,
+    synced_at: now,
+  },
+];
+const PURCHASE_MOVES = [
+  [PRODUCTS[11], 10, 2500],
+  [PRODUCTS[6], 20, 1850],
+].map(([p, delta, cost], i) => ({
+  id: `00000000-0000-4000-8000-00000000f2${String(i).padStart(2, "0")}`,
+  shop_id: SESSION.shop_id,
+  product_id: p.id,
+  user_id: SESSION.user_id,
+  delta,
+  reason: "restock",
+  buying_price: cost / delta,
+  total_cost: cost,
+  sale_id: null,
+  batch_id: null,
+  purchase_id: PURCHASE_ID,
+  note: null,
+  note_ref: "INV-2291",
+  created_at: now,
+  synced_at: now,
+}));
+const SUPPLIER_PAYMENTS = [
+  { id: "00000000-0000-4000-8000-00000000f301", supplier_id: SUPPLIERS[0].id, purchase_id: PURCHASE_ID, amount: 2000, paid_from: "till_cash" },
+  { id: "00000000-0000-4000-8000-00000000f302", supplier_id: SUPPLIERS[0].id, purchase_id: null, amount: 500, paid_from: "mpesa" },
+].map((p) => ({
+  ...p,
+  shop_id: SESSION.shop_id,
+  user_id: SESSION.user_id,
+  note: null,
+  business_date: purchaseDay,
+  created_at: now,
+  synced_at: now,
+}));
+
 async function seed(page, data) {
-  return page.evaluate(async ({ session, products, sales, items, staff, counts, customers, debts, reminders, images }) => {
+  return page.evaluate(async ({ session, products, sales, items, staff, counts, customers, debts, reminders, images, suppliers, purchases, moves, payments }) => {
     const open = () =>
       new Promise((res, rej) => {
         const r = indexedDB.open("duka-lite");
@@ -221,6 +277,10 @@ async function seed(page, data) {
     await put("debt_entries", debts);
     await put("debt_reminders", reminders);
     await put("product_images", images);
+    await put("suppliers", suppliers);
+    await put("purchases", purchases);
+    await put("stock_movements", moves);
+    await put("supplier_payments", payments);
     db.close();
     return true;
   }, data);
@@ -255,6 +315,10 @@ for (const vp of VIEWPORTS) {
     debts: DEBT_ENTRIES,
     reminders: DEBT_REMINDERS,
     images: PRODUCT_IMAGES,
+    suppliers: SUPPLIERS,
+    purchases: PURCHASES,
+    moves: PURCHASE_MOVES,
+    payments: SUPPLIER_PAYMENTS,
   });
 
   for (const route of [
@@ -277,6 +341,12 @@ for (const vp of VIEWPORTS) {
     "/expenses",
     "/products/batches",
     "/reports/dispensing",
+    "/manage",
+    "/suppliers",
+    `/suppliers/view?id=${SUPPLIERS[0].id}`,
+    `/purchases/new?supplier=${SUPPLIERS[0].id}`,
+    "/reports/purchases",
+    "/reports/suppliers",
     "/settings",
     "/help",
   ]) {

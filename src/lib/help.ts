@@ -284,6 +284,42 @@ export const HELP: HelpSection[] = [
     ],
   },
   {
+    id: "suppliers",
+    title: "Suppliers and purchases",
+    blurb: "Deliveries, invoices, and what you owe.",
+    topics: [
+      {
+        q: "Recording a delivery from a supplier",
+        a: [
+          "Manage, then Record a purchase. Owner only.",
+          "Choose the supplier, type the invoice number, then add each product with how many came in and what it cost. Stock goes up the moment you save, even offline.",
+          "Type how much you paid on the spot. Whatever you did not pay goes on that supplier's account.",
+        ],
+        keywords: "purchase delivery invoice supplier wholesaler stock in buy",
+      },
+      {
+        q: "Paying a supplier later",
+        a: ["Manage, Suppliers, tap the supplier, then Record a payment. Say where the money came from: cash from the till makes tonight's drawer lighter, and Closing already expects that."],
+        keywords: "pay supplier balance owe settle account",
+      },
+      {
+        q: "How much do I owe my suppliers?",
+        a: ["Reports, then Supplier balances. It shows every supplier, what you owe, and how old it is — the same way a supplier's own statement reads, oldest deliveries paid first."],
+        keywords: "owe supplier balance statement ageing creditors",
+      },
+      {
+        q: "Buying from someone with no account",
+        a: ["Leave the supplier as \"No supplier\". The purchase is recorded as paid in full on the spot, so there is no balance to track."],
+        keywords: "cash purchase market no supplier",
+      },
+      {
+        q: "I recorded the wrong delivery",
+        a: ["A saved purchase cannot be edited — its stock has already moved. Correct the count with Adjust stock. The supplier's account still shows the invoice as recorded: there is no credit note yet, so keep the supplier's own correction with your papers."],
+        keywords: "wrong mistake edit delete purchase",
+      },
+    ],
+  },
+  {
     id: "expenses",
     title: "Expenses",
     blurb: "Rent, wages, transport — and the drawer.",
@@ -298,7 +334,7 @@ export const HELP: HelpSection[] = [
       },
       {
         q: "Should buying stock go in as an expense?",
-        a: ["No. Record it as a Restock instead. Stock already counts against your profit when it sells, and entering it twice would understate what you actually made."],
+        a: ["No. Record it under Manage, then Record a purchase — or as a Restock for a single item. Stock already counts against your profit when it sells, and entering it twice would understate what you actually made."],
         keywords: "stock purchase double count supplier",
       },
       {

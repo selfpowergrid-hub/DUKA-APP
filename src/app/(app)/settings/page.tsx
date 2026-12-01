@@ -39,6 +39,9 @@ const KIND_LABELS: Record<OutboxKind, string> = {
   product_image: "A product photo",
   batch: "A stock batch",
   expense: "An expense",
+  supplier: "A supplier",
+  purchase: "A purchase from a supplier",
+  supplier_payment: "A payment to a supplier",
 };
 
 export default function SettingsPage() {

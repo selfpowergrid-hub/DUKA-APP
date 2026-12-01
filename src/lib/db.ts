@@ -16,10 +16,13 @@ import type {
   OutboxEntry,
   Product,
   ProductPortion,
+  Purchase,
   Sale,
   SaleItem,
   Staff,
   StockMovement,
+  Supplier,
+  SupplierPayment,
   Unit,
 } from "./types";
 
@@ -45,6 +48,9 @@ export class DukaDB extends Dexie {
   product_batches!: EntityTable<ProductBatch, "id">;
   expenses!: EntityTable<Expense, "id">;
   dispensing_records!: EntityTable<DispensingRecord, "id">;
+  suppliers!: EntityTable<Supplier, "id">;
+  purchases!: EntityTable<Purchase, "id">;
+  supplier_payments!: EntityTable<SupplierPayment, "id">;
   discarded!: EntityTable<DiscardedEntry, "id">;
   outbox!: EntityTable<OutboxEntry, "seq">;
   meta!: EntityTable<{ key: string; value: unknown }, "key">;
@@ -143,6 +149,15 @@ export class DukaDB extends Dexie {
     this.version(11).stores({
       dispensing_records: "id, sale_id, business_date, patient_name, created_at",
     });
+
+    // v12 — suppliers, purchases and supplier payments. Movements gain a
+    // purchase_id index so a delivery's lines are one indexed read.
+    this.version(12).stores({
+      suppliers: "id, shop_id, name, is_active",
+      purchases: "id, business_date, supplier_id, created_at",
+      supplier_payments: "id, business_date, supplier_id, purchase_id, created_at",
+      stock_movements: "id, product_id, sale_id, created_at, synced_at, reason, purchase_id",
+    });
   }
 }
 
@@ -193,6 +208,9 @@ export async function clearLocalData(): Promise<void> {
       db.product_batches,
       db.expenses,
       db.dispensing_records,
+      db.suppliers,
+      db.purchases,
+      db.supplier_payments,
       db.discarded,
       db.outbox,
       db.meta,
@@ -216,6 +234,9 @@ export async function clearLocalData(): Promise<void> {
         db.product_batches.clear(),
         db.expenses.clear(),
         db.dispensing_records.clear(),
+        db.suppliers.clear(),
+        db.purchases.clear(),
+        db.supplier_payments.clear(),
         db.discarded.clear(),
         db.outbox.clear(),
         db.meta.clear(),
