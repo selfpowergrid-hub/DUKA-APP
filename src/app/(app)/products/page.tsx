@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useProducts, isLowStock } from "@/hooks/use-products";
 import { useCategories } from "@/hooks/use-categories";
-import { Thumb, useProductImages } from "@/components/product-photo";
+import { ProductMonogram, Thumb, useProductImages } from "@/components/product-photo";
 import { useLiveQuery } from "dexie-react-hooks";
 import { expiringStock } from "@/lib/batches";
 import { db } from "@/lib/db";
@@ -128,20 +128,24 @@ export default function ProductsPage() {
                 p.is_active ? "border-line" : "border-line opacity-50"
               } ${isOwner ? "transition-colors lg:hover:border-brand" : ""}`}
             >
-              {/* Same 44px thumbnail as the till, so a product looks the
-                  same wherever it appears and the owner can confirm at a
-                  glance that the right photo landed on the right item. */}
-              {photos.get(p.id) && (
+              {/* Every row has an image slot, photo or initial, so names line
+                  up down the list and a missing photo is visible as one. */}
+              {photos.get(p.id) ? (
                 <Thumb
                   src={photos.get(p.id)!}
-                  className="h-11 w-11 shrink-0 rounded-lg object-cover"
+                  className="h-14 w-14 shrink-0 rounded-xl object-cover"
                 />
+              ) : (
+                <ProductMonogram name={p.name} className="h-14 w-14 shrink-0 rounded-xl text-xl" />
               )}
               <div className="min-w-0 flex-1">
                 <div className="truncate font-semibold">{p.name}</div>
                 <div className="text-sm text-muted">
                   <Money value={p.selling_price} /> / {p.unit}
                   {!p.is_active && " · inactive"}
+                  {isOwner && !photos.get(p.id) && (
+                    <span className="font-semibold text-brand-dark"> · Add photo</span>
+                  )}
                 </div>
               </div>
               {p.track_stock === false ? (
@@ -152,7 +156,9 @@ export default function ProductsPage() {
               ) : (
                 <div className={`tabular shrink-0 text-right ${low ? "text-danger" : "text-ink"}`}>
                   <div className="text-xl font-bold">{qty(p.quantity)}</div>
-                  <div className="text-xs text-muted">{low ? "low" : "in stock"}</div>
+                  <div className="text-xs text-muted">
+                    {p.quantity <= 0 ? "out of stock" : low ? "low" : "in stock"}
+                  </div>
                 </div>
               )}
             </div>

@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { useProducts, isLowStock } from "@/hooks/use-products";
 import { useCategories } from "@/hooks/use-categories";
 import { usePortionsByProduct, useUnits } from "@/hooks/use-catalog";
-import { Thumb, useProductImages } from "@/components/product-photo";
+import { ProductMonogram, Thumb, useProductImages } from "@/components/product-photo";
 import { checkout, saveCustomer } from "@/lib/store";
 import { customerDebt, customerSummaries } from "@/lib/debt";
 import { Button, Input, Notice, PaymentTag } from "@/components/ui";
@@ -80,6 +80,15 @@ export default function SellPage() {
     () => lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0),
     [lines],
   );
+
+  /** Products per category, for the counts on the chips. Ignores the search. */
+  const countByCategory = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of products ?? []) {
+      if (p.category_id) counts.set(p.category_id, (counts.get(p.category_id) ?? 0) + 1);
+    }
+    return counts;
+  }, [products]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -311,29 +320,66 @@ export default function SellPage() {
     <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_23rem] lg:items-start lg:gap-6 lg:p-6 xl:grid-cols-[minmax(0,1fr)_26rem]">
       {/* ------------------------------------------------------ catalogue --- */}
       <section className={stage === "cart" ? "" : "hidden lg:block"}>
-        <div className="sticky top-12 z-[5] bg-canvas px-4 pt-3 pb-2 lg:static lg:p-0 lg:pb-3">
-          <Input
-            placeholder="Search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            inputMode="search"
-          />
+        <div className="sticky top-12 z-[5] bg-canvas px-4 pt-3 pb-2 lg:top-0 lg:-mt-6 lg:px-0 lg:pt-6 lg:pb-4">
+          <div className="relative">
+            <svg
+              aria-hidden
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              className="pointer-events-none absolute top-1/2 left-4 h-5 w-5 -translate-y-1/2 text-muted"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <Input
+              placeholder="Search products"
+              aria-label="Search products"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              inputMode="search"
+              className="pr-14 pl-12 shadow-sm"
+            />
+            {search && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setSearch("")}
+                className="absolute top-0 right-0 flex h-12 w-12 items-center justify-center rounded-xl text-2xl leading-none text-muted hover:text-ink"
+              >
+                ×
+              </button>
+            )}
+          </div>
 
           {categories.length > 0 && (
-            <div className="-mx-4 mt-2 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-wrap lg:px-0">
-              {[{ id: "", name: "All" }, ...categories].map((c) => (
-                <button
-                  key={c.id || "all"}
-                  onClick={() => setCategory(category === c.id ? "" : c.id)}
-                  className={`min-h-12 shrink-0 rounded-full border px-4 text-base font-semibold whitespace-nowrap ${
-                    category === c.id
-                      ? "border-brand bg-brand text-white"
-                      : "border-line bg-surface text-muted"
-                  }`}
-                >
-                  {c.name}
-                </button>
-              ))}
+            <div className="-mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-wrap lg:px-0">
+              {[{ id: "", name: "All" }, ...categories].map((c) => {
+                const selected = category === c.id;
+                const count = c.id ? (countByCategory.get(c.id) ?? 0) : (products?.length ?? 0);
+                return (
+                  <button
+                    key={c.id || "all"}
+                    onClick={() => setCategory(selected ? "" : c.id)}
+                    className={`flex min-h-12 shrink-0 items-center gap-2 rounded-full border px-4 text-base font-semibold whitespace-nowrap shadow-sm transition-colors ${
+                      selected
+                        ? "border-brand bg-brand text-white"
+                        : "border-line bg-surface text-ink hover:border-brand"
+                    }`}
+                  >
+                    {c.name}
+                    <span
+                      className={`tabular rounded-full px-2 py-0.5 text-xs font-bold ${
+                        selected ? "bg-brand-dark text-white" : "bg-panel text-muted"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -354,8 +400,8 @@ export default function SellPage() {
         <div
           className={`grid gap-2 px-4 pb-4 sm:gap-3 lg:px-0 lg:pb-0 ${
             cartHasItems
-              ? "max-h-[38dvh] grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] overflow-y-auto overscroll-contain sm:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] lg:max-h-none lg:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] lg:overflow-visible"
-              : "grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]"
+              ? "max-h-[38dvh] grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] overflow-y-auto overscroll-contain sm:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] lg:max-h-none lg:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] lg:overflow-visible"
+              : "grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]"
           }`}
         >
           {filtered.map((p) => {
@@ -364,15 +410,40 @@ export default function SellPage() {
               .filter((l) => l.product_id === p.id)
               .reduce((n, l) => n + l.quantity, 0);
             const open = openPortions === p.id;
+            const photo = photos.get(p.id);
+            const tracked = p.track_stock !== false;
+            // Checkout already refuses a sale of stock the shop does not have
+            // ("Only 0 left"). Saying so on the tile stops the attendant
+            // building a sale that will be refused at the last step.
+            const soldOut = tracked && p.quantity <= 0;
+            const low = tracked && !soldOut && isLowStock(p);
 
             return (
               <div key={p.id} className={open ? "col-span-full" : ""}>
+                {/* Two layouts from one tile, switched at lg.
+
+                    Phone: compact. Name first, a 40px thumbnail beside it when
+                    there is a photo. A photo card would halve how many
+                    products fit on a phone, and every sale would gain a
+                    scroll — on a cheap handset that is the till slowing down.
+
+                    Desktop: photo-forward, image on top. There is room to
+                    spare beside the cart, and a picture is the fastest way to
+                    find an item in a long grid.
+
+                    It is ONE <img> restyled by breakpoint, not two with one
+                    hidden: a hidden image still downloads and decodes. */}
                 <button
                   onClick={() =>
                     measures.length ? setOpenPortions(open ? null : p.id) : addProduct(p)
                   }
-                  className={`relative flex min-h-24 w-full flex-col justify-between gap-1.5 rounded-2xl border-2 p-2.5 text-left shadow-sm sm:min-h-32 sm:gap-2 sm:p-3.5 transition-all active:scale-[0.97] active:shadow-none lg:hover:-translate-y-0.5 lg:hover:border-brand lg:hover:shadow-md ${
-                    carted ? "border-brand bg-brand-soft shadow-md" : "border-line bg-surface"
+                  disabled={soldOut}
+                  className={`group relative flex min-h-24 w-full flex-col justify-between gap-1.5 rounded-2xl border-2 p-2.5 text-left shadow-sm transition-all sm:min-h-32 sm:gap-2 sm:p-3.5 lg:gap-0 lg:p-3 ${
+                    soldOut
+                      ? "cursor-not-allowed border-line bg-surface opacity-60"
+                      : carted
+                        ? "border-brand bg-brand-soft shadow-md active:scale-[0.97] lg:hover:-translate-y-0.5 lg:hover:shadow-lg"
+                        : "border-line bg-surface active:scale-[0.97] active:shadow-none lg:hover:-translate-y-0.5 lg:hover:border-brand lg:hover:shadow-lg"
                   }`}
                 >
                   {/* The count badge sits ON the photo when there is one, and
@@ -381,53 +452,63 @@ export default function SellPage() {
                       which on a tile already carrying a 40px thumbnail turned
                       "Blue Band 250g" into "Blue Band…" — losing the pack size,
                       which is precisely what a photo cannot tell you apart. */}
-                  {carted > 0 && !photos.get(p.id) && (
-                    <span className="tabular absolute top-2 right-2 z-[1] flex h-7 min-w-7 items-center justify-center rounded-full bg-brand px-1.5 text-sm font-bold text-white">
+                  {carted > 0 && !photo && (
+                    <span className="tabular absolute top-2 right-2 z-[1] flex h-7 min-w-7 lg:top-5 lg:right-5 items-center justify-center rounded-full bg-brand px-1.5 text-sm font-bold text-white shadow-sm">
                       {qty(carted)}
                     </span>
                   )}
-                  <span className="flex min-w-0 items-start gap-2">
-                    {/* 40px, inline. Deliberately small: a photo card would
-                        halve how many products fit on screen, and every sale
-                        would gain a scroll. A product with no photo renders
-                        exactly as it did before this feature existed. */}
-                    {photos.get(p.id) && (
-                      <span className="relative shrink-0">
+                  <span className="flex min-w-0 items-start gap-2 lg:flex-col lg:items-stretch lg:gap-0">
+                    {photo ? (
+                      <span className="relative shrink-0 lg:block lg:w-full lg:overflow-hidden lg:rounded-xl lg:bg-panel">
                         <Thumb
-                          src={photos.get(p.id)!}
-                          className="h-10 w-10 rounded-lg object-cover"
+                          src={photo}
+                          className="h-10 w-10 rounded-lg object-cover lg:aspect-[4/3] lg:h-auto lg:w-full lg:rounded-xl lg:transition-transform lg:duration-300 lg:group-hover:scale-105"
                         />
                         {carted > 0 && (
-                          <span className="tabular absolute -top-1.5 -right-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-brand px-1 text-xs font-bold text-white ring-2 ring-brand-soft">
+                          <span className="tabular absolute -top-1.5 -right-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-brand px-1 text-xs font-bold text-white ring-2 ring-brand-soft lg:top-2 lg:right-2 lg:h-7 lg:min-w-7 lg:px-1.5 lg:text-sm lg:ring-0 lg:shadow-sm">
                             {qty(carted)}
                           </span>
                         )}
                       </span>
+                    ) : (
+                      <ProductMonogram
+                        name={p.name}
+                        tone="panel"
+                        className="hidden aspect-[4/3] w-full rounded-xl text-4xl lg:flex"
+                      />
                     )}
                     <span
-                      className={`line-clamp-2 min-w-0 text-sm leading-snug font-semibold sm:text-base ${
-                        carted > 0 && !photos.get(p.id) ? "pr-8" : ""
+                      className={`line-clamp-2 min-w-0 text-sm leading-snug font-semibold sm:text-base lg:pt-2.5 ${
+                        carted > 0 && !photo ? "pr-8 lg:pr-0" : ""
                       }`}
                     >
                       {p.name}
                     </span>
                   </span>
 
-                  <span className="flex items-end justify-between gap-2">
-                    <span className="tabular text-lg leading-none font-bold sm:text-xl">
+                  <span className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1 lg:pt-1.5">
+                    <span className="tabular text-lg leading-none font-bold text-brand-dark sm:text-xl">
                       {measures.length
                         ? `${money(Math.min(...measures.map((m) => m.price)))}+`
                         : money(p.selling_price)}
                     </span>
                     {/* Stock on the tile. An attendant should not have to leave
                         the till to find out they are selling the last one. */}
-                    {p.track_stock !== false && (
+                    {tracked && (
                       <span
-                        className={`tabular shrink-0 text-xs font-semibold ${
-                          isLowStock(p) ? "text-danger" : "text-muted"
+                        className={`tabular shrink-0 text-xs font-semibold sm:rounded-full sm:px-2 sm:py-0.5 ${
+                          soldOut
+                            ? "text-danger sm:bg-danger-soft"
+                            : low
+                              ? "text-warn sm:bg-warn-soft"
+                              : "text-muted sm:bg-panel"
                         }`}
                       >
-                        {qty(p.quantity)} left
+                        {soldOut
+                          ? "Out of stock"
+                          : low
+                            ? `Low · ${qty(p.quantity)}`
+                            : `${qty(p.quantity)} left`}
                       </span>
                     )}
                   </span>

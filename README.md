@@ -574,10 +574,23 @@ failing.
 gets the catalogue in kilobytes and can sell immediately, with photos filling in behind it. If
 they rode on the product rows, the first sync would carry megabytes before the till was usable.
 
-**They must not cost till speed.** A photo card would roughly halve how many products fit on a
-screen, so every sale would gain a scroll. A 40px inline thumbnail keeps tile height and density
-exactly as they were, and a product with no photo renders precisely as it did before the feature
-existed.
+**They must not cost till speed — on a phone.** A photo card would roughly halve how many products
+fit on a phone screen, so every sale would gain a scroll. Below `lg` the tile keeps a 40px inline
+thumbnail and its original density. From `lg` up there is room to spare beside the cart, so the
+tile turns photo-forward: image on top in a rounded inset, name, price, stock pill, four columns
+on a laptop. It is **one `<img>` restyled by breakpoint**, never two with one hidden — a hidden
+image still decodes, and `test:responsive` counts decoded photos. A product without a photo shows
+its initial on a neutral panel (not the brand tint, which on the till means "in the cart").
+
+**Added when the product is created.** The photo control sits at the top of the product form, new
+or existing, with *Take photo* (rear camera via `capture="environment"`) and *Choose from gallery*
+(no `capture`, because `capture` hides the gallery on Android). On a new product the compressed
+photo is held in the form and written right after `saveProduct`, so the outbox pushes the product
+before its photo and the server always has a row to attach it to.
+
+**Stock on the tile.** Out-of-stock products are faded, labelled *Out of stock* and not tappable —
+checkout already refuses them, so the tile now says so before the attendant builds a sale that
+will fail at the last step. Low stock shows an amber *Low* label.
 
 One layout detail worth recording, because the browser check caught it and review would not have:
 the cart-count badge used to sit in the tile corner, reserving ~32px. On a tile also carrying a

@@ -2,10 +2,17 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { saveCategory, saveProduct, saveUnit, setProductActive } from "@/lib/store";
+import {
+  saveCategory,
+  saveProduct,
+  saveProductImage,
+  saveUnit,
+  setProductActive,
+} from "@/lib/store";
 import type { Product, ProductUnit } from "@/lib/types";
+import type { PreparedImage } from "@/lib/image";
 import { Button, Field, Input, Money, Notice, Select } from "@/components/ui";
-import { ProductPhoto } from "@/components/product-photo";
+import { PhotoPicker, ProductPhoto } from "@/components/product-photo";
 import { qty } from "@/lib/format";
 import { useCategories } from "@/hooks/use-categories";
 import { useGroupNames, usePortions, useUnits } from "@/hooks/use-catalog";
@@ -43,6 +50,7 @@ export function ProductForm({ product }: { product?: Product }) {
   const [portionsLoaded, setPortionsLoaded] = useState(false);
   const [opening, setOpening] = useState("");
   const [openingCost, setOpeningCost] = useState("");
+  const [draftPhoto, setDraftPhoto] = useState<PreparedImage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -86,7 +94,7 @@ export function ProductForm({ product }: { product?: Product }) {
         finalCategoryId = (await saveCategory(newCategory)).id;
       }
 
-      await saveProduct({
+      const saved = await saveProduct({
         id: product?.id,
         name,
         unit,
@@ -110,6 +118,16 @@ export function ProductForm({ product }: { product?: Product }) {
         opening_quantity: isNew && trackStock ? openingNum : 0,
         opening_total_cost: Number(openingCost) || null,
       });
+      // Queued AFTER the product, so the outbox pushes the product first and
+      // the photo always has a row to attach to on the server.
+      if (isNew && draftPhoto) {
+        try {
+          await saveProductImage(saved.id, draftPhoto);
+        } catch {
+          // The product is saved; a photo is optional and can be added from
+          // Edit. Not worth holding the owner on this screen for.
+        }
+      }
       router.push("/products");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save");
@@ -134,6 +152,24 @@ export function ProductForm({ product }: { product?: Product }) {
       <h1 className="text-2xl font-bold lg:text-3xl">
         {product ? "Edit product" : "New product"}
       </h1>
+
+      {/* First, because it is the most visible thing about a product on the
+          Sell screen. A saved product writes the photo immediately; a new one
+          holds it here until Save, since a photo needs a product to belong to.
+          It used to be hidden on new products behind "save first", which is
+          why most products never got one. */}
+      <Field label="Photo">
+        {product ? (
+          <ProductPhoto productId={product.id} name={name} />
+        ) : (
+          <PhotoPicker
+            name={name}
+            image={draftPhoto}
+            onPicked={(prepared) => setDraftPhoto(prepared)}
+            onRemove={() => setDraftPhoto(null)}
+          />
+        )}
+      </Field>
 
       <Field label="Name">
         <Input required autoFocus={isNew} value={name} onChange={(e) => setName(e.target.value)} />
@@ -321,15 +357,6 @@ export function ProductForm({ product }: { product?: Product }) {
           Profit per {unit}: <Money value={margin} className="font-semibold" />
           {sellingNum > 0 && ` (${Math.round((margin / sellingNum) * 100)}% margin)`}
         </p>
-      )}
-
-      {/* A photo needs a product to hang on, so it appears only once there is
-          one. On a new product the field could only ever say "save first",
-          which is a row of dead space at the top of every new entry. */}
-      {product && (
-        <Field label="Photo" hint="Optional. Appears on the Sell screen to help find the item.">
-          <ProductPhoto productId={product.id} />
-        </Field>
       )}
 
       {/* ------------------------------------------------- stock tracking --- */}
