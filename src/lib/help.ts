@@ -387,6 +387,15 @@ export const HELP: HelpSection[] = [
         keywords: "report which choose profit sales",
       },
       {
+        q: "A report for a particular month, or between two dates",
+        a: [
+          "Every report has the same choices at the top: Today, Yesterday, Last 7 days, Last 30 days, This month, Last month. For anything else tap \"Choose dates…\" and pick a whole month, or any From and To dates (up to a year).",
+          "The choice follows you into Products, Stock ledger, Profit & loss and Purchases, so they all cover the same days.",
+          "The phone keeps the last two months. For older dates it fetches the records from the server — this needs internet, and the report says so while it loads. It never shows part of a period as if it were the whole.",
+        ],
+        keywords: "date range month custom period from to august last year older history",
+      },
+      {
         q: "Sales and money received are different numbers",
         a: [
           "Both are right, and they answer different questions. Sales counts goods that left the shop, including on credit. Money received counts what actually arrived, including old debts paid today.",

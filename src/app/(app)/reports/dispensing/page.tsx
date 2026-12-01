@@ -2,13 +2,14 @@
 
 import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
-import { buildPeriod, type PeriodKind } from "@/lib/reports";
+import { periodDescription } from "@/lib/reports";
+import { useHistory, usePeriod } from "@/hooks/use-period";
+import { HistoryNotice, PeriodPicker } from "@/components/period-picker";
 import { Button, Input, Notice } from "@/components/ui";
 import { ReportHeader } from "@/components/report-header";
-import { formatClock, formatDay, money, qty, todayInNairobi } from "@/lib/format";
+import { formatClock, formatDay, money, qty } from "@/lib/format";
 
 /**
  * The dispensing register: every prescription-only medicine handed over.
@@ -23,10 +24,9 @@ import { formatClock, formatDay, money, qty, todayInNairobi } from "@/lib/format
  * record honestly is who was at the counter.
  */
 function DispensingRegister() {
-  const params = useSearchParams();
-  const kind = (params.get("period") as PeriodKind) ?? "month";
-  const end = params.get("end") ?? todayInNairobi();
-  const period = buildPeriod(kind, end);
+  const [period, setPeriod] = usePeriod("month");
+  // Reaching past the days this phone keeps fetches the rest; never a partial total.
+  const history = useHistory(period);
 
   const [search, setSearch] = useState("");
 
@@ -50,7 +50,7 @@ function DispensingRegister() {
         dispensedBy: byName.get(r.user_id) ?? null,
       }))
       .sort((a, b) => b.record.created_at.localeCompare(a.record.created_at));
-  }, [kind, end]);
+  }, [period.kind, period.from, period.to]);
 
   if (!rows) return <div className="p-4 text-muted">Loading…</div>;
 
@@ -79,7 +79,10 @@ function DispensingRegister() {
         </Link>
       </div>
 
-      <ReportHeader title="Dispensing register" period={period.label} />
+      <ReportHeader title="Dispensing register" period={periodDescription(period)} />
+
+      <PeriodPicker period={period} onChange={setPeriod} />
+      <HistoryNotice status={history.status} from={history.from} />
 
       {rows.length > 0 && (
         <Input

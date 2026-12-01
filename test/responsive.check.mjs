@@ -202,6 +202,11 @@ const SUPPLIERS = [
 ].map((s) => ({ ...s, shop_id: SESSION.shop_id, is_active: true, created_at: now, updated_at: now }));
 
 const PURCHASE_ID = "00000000-0000-4000-8000-00000000f101";
+// A custom range (opens the date panel) and a month older than the phone keeps.
+const dayOffset = (n) => new Date(Date.now() + 3 * 3600_000 - n * 86_400_000).toISOString().slice(0, 10);
+const rangeFrom = dayOffset(20);
+const rangeTo = dayOffset(5);
+const oldMonth = dayOffset(130).slice(0, 7);
 const purchaseDay = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
 const PURCHASES = [
   {
@@ -370,6 +375,8 @@ for (const vp of VIEWPORTS) {
     `/debts/customer?id=${CUSTOMERS[1].id}`,
     "/closing",
     "/reports",
+    `/reports?period=range&from=${rangeFrom}&to=${rangeTo}`,
+    `/reports/products?period=calendar_month&from=${oldMonth}-01`,
     "/products/low-stock",
     "/products/new",
     "/products/adjust",

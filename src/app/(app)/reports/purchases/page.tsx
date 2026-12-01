@@ -2,21 +2,16 @@
 
 import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
-import { buildPeriod, type PeriodKind } from "@/lib/reports";
+import { periodDescription } from "@/lib/reports";
+import { useHistory, usePeriod } from "@/hooks/use-period";
+import { HistoryNotice, PeriodPicker } from "@/components/period-picker";
 import { purchaseLines, purchasesReport } from "@/lib/suppliers";
 import { useRequireOwner } from "@/components/require-owner";
 import { ReportHeader } from "@/components/report-header";
 import { Button, Money } from "@/components/ui";
-import { formatDay, money, qty, todayInNairobi } from "@/lib/format";
+import { formatDay, money, qty } from "@/lib/format";
 import { SUPPLIER_CREDIT_REASONS } from "@/lib/types";
-
-const PERIODS: Array<{ key: PeriodKind; label: string }> = [
-  { key: "day", label: "Day" },
-  { key: "week", label: "Week" },
-  { key: "month", label: "Month" },
-];
 
 /**
  * Purchases: what came into the shop, from whom, and how it was paid for.
@@ -32,11 +27,10 @@ const PERIODS: Array<{ key: PeriodKind; label: string }> = [
  */
 function PurchasesReportScreen() {
   const allowed = useRequireOwner();
-  const params = useSearchParams();
-  const kind = (params.get("period") as PeriodKind) ?? "week";
-  const end = params.get("end") ?? todayInNairobi();
-  const period = buildPeriod(kind, end);
-  const report = useLiveQuery(() => purchasesReport(period), [kind, end]);
+  const [period, setPeriod] = usePeriod("week");
+  // Reaching past the days this phone keeps fetches the rest; never a partial total.
+  const history = useHistory(period);
+  const report = useLiveQuery(() => purchasesReport(period), [period.kind, period.from, period.to]);
   const [open, setOpen] = useState<string | null>(null);
 
   if (!allowed) return null;
@@ -50,23 +44,12 @@ function PurchasesReportScreen() {
             ← Back to reports
           </Button>
         </Link>
-        <div className="flex gap-1 rounded-xl border border-line bg-surface p-1 shadow-sm">
-          {PERIODS.map((p) => (
-            <Link
-              key={p.key}
-              href={`/reports/purchases?period=${p.key}&end=${end}`}
-              aria-current={kind === p.key ? "page" : undefined}
-              className={`flex min-h-11 min-w-16 items-center justify-center rounded-lg px-3 text-sm font-semibold ${
-                kind === p.key ? "bg-brand text-white" : "text-muted hover:text-ink"
-              }`}
-            >
-              {p.label}
-            </Link>
-          ))}
-        </div>
       </div>
 
-      <ReportHeader title="Purchases" period={period.label} />
+      <ReportHeader title="Purchases" period={periodDescription(period)} />
+
+      <PeriodPicker period={period} onChange={setPeriod} />
+      <HistoryNotice status={history.status} from={history.from} />
 
       <div className="print-plain grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Bought" value={money(report.total)} hint={`${report.purchases.length} deliver${report.purchases.length === 1 ? "y" : "ies"}`} />

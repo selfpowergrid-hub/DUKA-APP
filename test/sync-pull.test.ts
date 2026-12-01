@@ -19,7 +19,7 @@ process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "fake-anon-key";
 
 import { db, META_KEYS, metaSet } from "../src/lib/db";
 import { pullAll, selectAll } from "../src/lib/sync";
-import { buildReport } from "../src/lib/reports";
+import { buildPeriod, buildReport } from "../src/lib/reports";
 import { businessDate } from "../src/lib/format";
 import type { Session } from "../src/lib/types";
 
@@ -343,7 +343,7 @@ async function main() {
 
   // --- and therefore the reports agree with the server ----------------------
   for (const kind of ["day", "week", "month"] as const) {
-    const report = await buildReport(kind, today);
+    const report = await buildReport(buildPeriod(kind, today));
     const dates = new Set(report.period.dates);
     const expected = round2(
       tables.sales

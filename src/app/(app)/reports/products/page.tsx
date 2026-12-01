@@ -2,14 +2,15 @@
 
 import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
-import { buildPeriod, type PeriodKind } from "@/lib/reports";
+import { periodDescription, type Period } from "@/lib/reports";
+import { useHistory, usePeriod } from "@/hooks/use-period";
+import { HistoryNotice, PeriodPicker } from "@/components/period-picker";
 import { productLines } from "@/lib/report-detail";
 import { stockCard } from "@/lib/report-detail";
 import { Button, Money, Notice } from "@/components/ui";
 import { ReportHeader } from "@/components/report-header";
-import { formatDay, money, qty, todayInNairobi } from "@/lib/format";
+import { formatDay, money, qty } from "@/lib/format";
 import { MOVEMENT_LABELS } from "@/lib/types";
 
 /**
@@ -21,13 +22,12 @@ import { MOVEMENT_LABELS } from "@/lib/types";
  * taken apart rather than argued with.
  */
 function ProductsReport() {
-  const params = useSearchParams();
-  const kind = (params.get("period") as PeriodKind) ?? "week";
-  const end = params.get("end") ?? todayInNairobi();
-  const period = buildPeriod(kind, end);
+  const [period, setPeriod] = usePeriod("week");
+  // Reaching past the days this phone keeps fetches the rest; never a partial total.
+  const history = useHistory(period);
 
   const [open, setOpen] = useState<string | null>(null);
-  const rows = useLiveQuery(async () => productLines(period), [kind, end]);
+  const rows = useLiveQuery(async () => productLines(period), [period.kind, period.from, period.to]);
 
   if (!rows) return <div className="p-4 text-muted">Loading…</div>;
 
@@ -57,7 +57,10 @@ function ProductsReport() {
         </Link>
       </div>
 
-      <ReportHeader title="Products" period={period.label} />
+      <ReportHeader title="Products" period={periodDescription(period)} />
+
+      <PeriodPicker period={period} onChange={setPeriod} />
+      <HistoryNotice status={history.status} from={history.from} />
 
       <div className="print-plain grid grid-cols-2 gap-3 lg:grid-cols-3">
         <Card label="Sales" value={money(totals.revenue)} />
@@ -129,7 +132,7 @@ function Section({
   rows: Awaited<ReturnType<typeof productLines>>;
   open: string | null;
   setOpen: (v: string | null) => void;
-  period: ReturnType<typeof buildPeriod>;
+  period: Period;
 }) {
   if (!rows.length) return null;
   return (
@@ -186,7 +189,7 @@ function Drill({
   period,
 }: {
   productId: string;
-  period: ReturnType<typeof buildPeriod>;
+  period: Period;
 }) {
   const card = useLiveQuery(async () => stockCard(productId, period), [productId, period.dates[0]]);
   if (!card) return <p className="px-1 text-sm text-muted">Loading…</p>;

@@ -2,14 +2,15 @@
 
 import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
-import { buildPeriod, type PeriodKind } from "@/lib/reports";
+import { periodDescription, periodQuery } from "@/lib/reports";
+import { useHistory, usePeriod } from "@/hooks/use-period";
+import { HistoryNotice, PeriodPicker } from "@/components/period-picker";
 import { productLines, tradingAccount } from "@/lib/report-detail";
 import { Button, Notice } from "@/components/ui";
 import { ReportHeader } from "@/components/report-header";
 import { EXPENSE_CATEGORIES } from "@/lib/types";
-import { money, qty, todayInNairobi } from "@/lib/format";
+import { money, qty } from "@/lib/format";
 
 /**
  * The profit and loss account.
@@ -27,14 +28,13 @@ import { money, qty, todayInNairobi } from "@/lib/format";
  * apart is a total nobody acts on.
  */
 function TradingReport() {
-  const params = useSearchParams();
-  const kind = (params.get("period") as PeriodKind) ?? "week";
-  const end = params.get("end") ?? todayInNairobi();
-  const period = buildPeriod(kind, end);
+  const [period, setPeriod] = usePeriod("week");
+  // Reaching past the days this phone keeps fetches the rest; never a partial total.
+  const history = useHistory(period);
 
   const [open, setOpen] = useState<string | null>(null);
-  const acc = useLiveQuery(async () => tradingAccount(period), [kind, end]);
-  const lines = useLiveQuery(async () => productLines(period), [kind, end]);
+  const acc = useLiveQuery(async () => tradingAccount(period), [period.kind, period.from, period.to]);
+  const lines = useLiveQuery(async () => productLines(period), [period.kind, period.from, period.to]);
 
   if (!acc || !lines) return <div className="p-4 text-muted">Loading…</div>;
 
@@ -59,7 +59,10 @@ function TradingReport() {
         </Link>
       </div>
 
-      <ReportHeader title="Profit & loss" period={period.label} />
+      <ReportHeader title="Profit & loss" period={periodDescription(period)} />
+
+      <PeriodPicker period={period} onChange={setPeriod} />
+      <HistoryNotice status={history.status} from={history.from} />
 
       <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
         <Row label="Sales" value={acc.sales} />
@@ -224,7 +227,7 @@ function TradingReport() {
         <Button variant="neutral" onClick={() => window.print()} className="sm:w-40">
           Print
         </Button>
-        <Link href={`/reports/products?period=${kind}&end=${end}`} className="sm:w-56">
+        <Link href={`/reports/products?${periodQuery(period)}`} className="sm:w-56">
           <Button variant="neutral" className="w-full">
             See it product by product
           </Button>

@@ -965,6 +965,137 @@ async function pullRecentActivity(session: Session) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// History on demand — reports reaching past the sync window
+// ---------------------------------------------------------------------------
+
+/** How long fetched history is kept before ordinary pruning may drop it. */
+const HISTORY_KEEP_MS = 24 * 3600_000;
+
+/** The first business date the regular sync keeps on every device. */
+function windowStartDay(): string {
+  return new Date(Date.now() - HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** The start of history fetched on demand, while it is still being kept. */
+async function heldExtension(): Promise<string | null> {
+  const from = await metaGet<string>(META_KEYS.historyFrom);
+  const until = (await metaGet<number>(META_KEYS.historyUntil)) ?? 0;
+  return from && until > Date.now() ? from : null;
+}
+
+/** The earliest business date this device holds in full. */
+export async function heldFrom(): Promise<string> {
+  const ext = await heldExtension();
+  const win = windowStartDay();
+  return ext && ext < win ? ext : win;
+}
+
+export type HistoryState = "ready" | "offline" | "signed_out" | "error";
+
+/**
+ * Make sure every record from `from` up to today is on this device.
+ *
+ * The regular sync keeps 62 days, which covers every preset period. A named
+ * month or a range reaching further back would otherwise read a partial
+ * history and show totals that are simply wrong — the worst thing a report
+ * can do, because nobody can tell. So the gap is fetched from the server, once,
+ * and kept for a day. Offline, the caller says so instead of showing figures.
+ *
+ * The products and stock reports work back from TODAY's stock through every
+ * movement since the period began, so the whole stretch from `from` to now
+ * must be present, not just the period itself — which is exactly what this
+ * guarantees, because the fetched gap joins the regular window.
+ */
+export async function ensureHistory(from: string): Promise<HistoryState> {
+  const held = await heldFrom();
+  if (from >= held) return "ready";
+  if (typeof navigator !== "undefined" && !navigator.onLine) return "offline";
+  if (!isSupabaseConfigured()) return "error";
+  const session = await metaGet<Session>(META_KEYS.session);
+  if (!session) return "error";
+
+  const auth = await serverAuthState(session);
+  if (auth === "expired") return "signed_out";
+  if (auth === "unknown") return "offline";
+
+  try {
+    await pullHistory(session, from, held);
+    await metaSet(META_KEYS.historyFrom, from);
+    await metaSet(META_KEYS.historyUntil, Date.now() + HISTORY_KEEP_MS);
+    return "ready";
+  } catch {
+    return "error";
+  }
+}
+
+/** Fetch business dates [from, before], overlapping the window by a day. */
+async function pullHistory(session: Session, from: string, before: string) {
+  // One day of overlap with what is already held: the window's edge moves with
+  // the clock, and re-putting a day of rows costs nothing — leaving a sliver of
+  // a day missing would cost a wrong total.
+  const [y, m, d] = before.split("-").map(Number);
+  const upto = new Date(Date.UTC(y, m - 1, d + 1, 12)).toISOString().slice(0, 10);
+  const fromTs = new Date(`${from}T00:00:00+03:00`).toISOString();
+  const uptoTs = new Date(`${upto}T00:00:00+03:00`).toISOString();
+  const shop = session.shop_id;
+
+  const [sales, counts, movements, refunds, expenses, dispensing] = await Promise.all([
+    selectAll((q) =>
+      q.from("sales").select("*").eq("shop_id", shop).gte("business_date", from).lt("business_date", upto),
+    ),
+    selectAll((q) =>
+      q.from("cash_counts").select("*").eq("shop_id", shop).gte("business_date", from).lt("business_date", upto),
+    ),
+    selectAll((q) =>
+      q.from("stock_movements").select("*").eq("shop_id", shop).gte("created_at", fromTs).lt("created_at", uptoTs),
+    ),
+    selectAll((q) =>
+      q.from("refunds").select("*").eq("shop_id", shop).gte("business_date", from).lt("business_date", upto),
+    ),
+    selectAll((q) =>
+      q.from("expenses").select("*").eq("shop_id", shop).gte("business_date", from).lt("business_date", upto),
+    ),
+    selectAll((q) =>
+      q
+        .from("dispensing_records")
+        .select("*")
+        .eq("shop_id", shop)
+        .gte("business_date", from)
+        .lt("business_date", upto),
+    ),
+  ]);
+  // The ones the money depends on must all arrive, or nothing is marked held.
+  if (sales.error) throw new Error(sales.error.message);
+  if (counts.error) throw new Error(counts.error.message);
+  if (movements.error) throw new Error(movements.error.message);
+
+  // Never overwrite a row still waiting in the outbox.
+  const pending = new Set((await db.outbox.toArray()).map((e) => e.entity_id));
+  const fresh = <T extends Record<string, unknown>>(rows: T[]) =>
+    rows.filter((r) => !pending.has(r.id as string));
+
+  const ids = (sales.data as Array<Record<string, unknown>>).map((s) => s.id as string);
+  const items: unknown[] = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    const chunk = ids.slice(i, i + 200);
+    const res = await selectAll((q) => q.from("sale_items").select("*").in("sale_id", chunk));
+    if (res.error) throw new Error(res.error.message);
+    items.push(...res.data);
+  }
+
+  await db.sales.bulkPut(fresh(sales.data as Array<Record<string, unknown>>) as never);
+  if (items.length) await db.sale_items.bulkPut(items as never);
+  await db.stock_movements.bulkPut(fresh(movements.data as Array<Record<string, unknown>>) as never);
+  await db.cash_counts.bulkPut(fresh(counts.data as Array<Record<string, unknown>>) as never);
+  // Optional tables: a database without them still gets a correct sales report.
+  if (!refunds.error) await db.refunds.bulkPut(fresh(refunds.data as Array<Record<string, unknown>>) as never);
+  if (!expenses.error) await db.expenses.bulkPut(fresh(expenses.data as Array<Record<string, unknown>>) as never);
+  if (!dispensing.error) {
+    await db.dispensing_records.bulkPut(fresh(dispensing.data as Array<Record<string, unknown>>) as never);
+  }
+}
+
 /**
  * Drop local rows older than the sync window.
  *
@@ -978,7 +1109,14 @@ async function pullRecentActivity(session: Session) {
  * edge of the range never reads a period this function has just emptied.
  */
 async function pruneOldLocalData() {
-  const cutoffDate = new Date(Date.now() - (HISTORY_DAYS + 7) * 86_400_000);
+  let cutoffDate = new Date(Date.now() - (HISTORY_DAYS + 7) * 86_400_000);
+  // History fetched on demand for an older report is kept until it expires —
+  // pruning it mid-read would empty the report the owner is looking at.
+  const extendedFrom = await heldExtension();
+  if (extendedFrom) {
+    const ext = new Date(`${extendedFrom}T00:00:00+03:00`);
+    if (ext < cutoffDate) cutoffDate = ext;
+  }
   const cutoffDay = cutoffDate.toISOString().slice(0, 10);
   const cutoffIso = cutoffDate.toISOString();
 

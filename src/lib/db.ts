@@ -176,6 +176,12 @@ export const db = new DukaDB();
 export const META_KEYS = {
   session: "session",
   lastPullAt: "last_pull_at",
+  /**
+   * Older history fetched on demand for a report reaching past the regular
+   * sync window: the earliest business date held, and until when to keep it.
+   */
+  historyFrom: "history_from",
+  historyUntil: "history_until",
   clockSkewMs: "clock_skew_ms",
   /**
    * The reminder message the shop sends. Held in `meta` rather than the outbox

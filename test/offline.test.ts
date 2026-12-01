@@ -564,7 +564,7 @@ async function main() {
   // Compare against a FRESH Closing computation, not the snapshot taken
   // earlier in this test — many more sales have been rung up since.
   const closingNow = await dayTotals(today);
-  const dayReport = await buildReport("day", today);
+  const dayReport = await buildReport(buildPeriod("day", today));
   expect(
     "the day report's cash and M-Pesa match Closing exactly",
     dayReport.sales.cash === closingNow.cash && dayReport.sales.mpesa === closingNow.mpesa,
@@ -575,7 +575,7 @@ async function main() {
     dayReport.sales.average === Math.round((dayReport.sales.total / dayReport.sales.count) * 100) / 100,
   );
 
-  const weekReport = await buildReport("week", today);
+  const weekReport = await buildReport(buildPeriod("week", today));
   expect(
     "a week that contains only today has the same totals as the day",
     weekReport.sales.total === dayReport.sales.total,
@@ -631,7 +631,7 @@ async function main() {
   // Now a line whose cost was never recorded — the pre-migration case.
   const legacyItems = await db.sale_items.toArray();
   await db.sale_items.update(legacyItems[0].id, { unit_cost: null });
-  const withUnknown = await buildReport("week", today);
+  const withUnknown = await buildReport(buildPeriod("week", today));
   expect(
     "a line with no recorded cost is reported as unknown, never as zero cost",
     withUnknown.margin.unknownLines === 1,
@@ -655,7 +655,7 @@ async function main() {
   await db.sale_items.update(legacyItems[0].id, { unit_cost: 175 });
 
   // --- portioned lines cost by base units, not by portions -----------------
-  const drumReport = await buildReport("week", today);
+  const drumReport = await buildReport(buildPeriod("week", today));
   const drumRow = drumReport.topByValue.find((p) => p.product_id === drum.id);
   expect(
     "a measured product's report quantity is in base units, not portions",
@@ -693,7 +693,7 @@ async function main() {
 
   // --- a period with nothing in it -----------------------------------------
   const longAgo = businessDate(new Date(Date.now() - 300 * 86_400_000));
-  const empty = await buildReport("week", longAgo);
+  const empty = await buildReport(buildPeriod("week", longAgo));
   expect(
     "a period with no activity reads zero everywhere instead of erroring",
     empty.sales.total === 0 &&
@@ -2565,7 +2565,7 @@ async function main() {
   // RECEIVED says how much money arrived. A part-payment at the till is cash in
   // the drawer AND a credit sale in full — both statements are true, and they
   // belong in different columns.
-  const { buildReport: buildRpt } = await import("../src/lib/reports");
+  const { buildReport: buildRpt, buildPeriod: buildPeriodR } = await import("../src/lib/reports");
 
   const recvProd = await saveProduct({
     name: "Received Test Rice",
@@ -2577,7 +2577,7 @@ async function main() {
   });
   const recvCustomer = await saveCustomer({ name: "Received Test Debtor", phone: "0700111222" });
 
-  const beforeRpt = await buildRpt("day", businessDate());
+  const beforeRpt = await buildRpt(buildPeriodR("day", businessDate()));
 
   // A credit sale of 600, with 250 handed over at the counter.
   await checkout({
@@ -2590,7 +2590,7 @@ async function main() {
     paid_now_method: "cash",
   });
 
-  const afterRpt = await buildRpt("day", businessDate());
+  const afterRpt = await buildRpt(buildPeriodR("day", businessDate()));
 
   // The sales side: the whole 600 is a credit sale. Splitting it would make
   // "cash sales" stop meaning "sales paid in cash".
@@ -2620,7 +2620,7 @@ async function main() {
   );
 
   // An old debt cleared later is money in, belonging to no sale in this period.
-  const midRpt = await buildRpt("day", businessDate());
+  const midRpt = await buildRpt(buildPeriodR("day", businessDate()));
   await recordDebtEntry({
     customer_id: recvCustomer.id,
     kind: "payment",
@@ -2628,7 +2628,7 @@ async function main() {
     payment_method: "mpesa",
     mpesa_code: "RCVTEST01",
   });
-  const paidRpt = await buildRpt("day", businessDate());
+  const paidRpt = await buildRpt(buildPeriodR("day", businessDate()));
 
   expect(
     "an old debt repaid raises money received but not sales",

@@ -23,7 +23,12 @@ import type {
  * longest period the screen offers.
  */
 
-export type PeriodKind = "day" | "week" | "month";
+/**
+ * How a period was chosen. `day`, `week` and `month` are the rolling presets
+ * (one day, last 7, last 30 ending on a date); `calendar_month` is a named
+ * month — "August 2026"; `range` is any from–to the owner picked.
+ */
+export type PeriodKind = "day" | "week" | "month" | "calendar_month" | "range";
 
 export interface Period {
   kind: PeriodKind;
@@ -34,27 +39,78 @@ export interface Period {
   label: string;
 }
 
-const DAY_MS = 86_400_000;
+/** The longest range offered: a year and a day, so a leap-year "last year" fits. */
+export const MAX_RANGE_DAYS = 366;
 
-function shiftDate(iso: string, days: number): string {
+const DAY_MS = 86_400_000;
+const MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+export function shiftDate(iso: string, days: number): string {
   const [y, m, d] = iso.split("-").map(Number);
   return businessDate(new Date(Date.UTC(y, m - 1, d, 12) + days * DAY_MS));
 }
 
-function rangeOf(kind: PeriodKind, endDate: string): string[] {
+/** Whole days from `from` to `to`, inclusive. */
+export function daysInclusive(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / DAY_MS) + 1;
+}
+
+function datesBetween(from: string, to: string): string[] {
+  const n = Math.max(1, Math.min(daysInclusive(from, to), MAX_RANGE_DAYS));
+  return Array.from({ length: n }, (_, i) => shiftDate(from, i));
+}
+
+function shortDay(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d} ${MONTHS[m - 1].slice(0, 3)} ${y}`;
+}
+
+function rangeOf(kind: "day" | "week" | "month", endDate: string): string[] {
   const span = kind === "day" ? 1 : kind === "week" ? 7 : 30;
   return Array.from({ length: span }, (_, i) => shiftDate(endDate, i - (span - 1)));
 }
 
-export function buildPeriod(kind: PeriodKind, endDate: string): Period {
+/** The rolling presets: one day, or the last 7 / 30 days ending on `endDate`. */
+export function buildPeriod(kind: "day" | "week" | "month", endDate: string): Period {
   const dates = rangeOf(kind, endDate);
   return {
     kind,
     dates,
     from: dates[0],
     to: dates[dates.length - 1],
-    label: kind === "day" ? "This day" : kind === "week" ? "Last 7 days" : "Last 30 days",
+    label: kind === "day" ? shortDay(endDate) : kind === "week" ? "Last 7 days" : "Last 30 days",
   };
+}
+
+/**
+ * A named month, "2026-08". The current month runs to today, not to its last
+ * day: days that have not happened yet would only dilute every average.
+ */
+export function calendarMonth(ym: string, today = businessDate()): Period {
+  const [y, m] = ym.split("-").map(Number);
+  const first = `${ym}-01`;
+  const last = businessDate(new Date(Date.UTC(y, m, 0, 12)));
+  const to = last > today && first <= today ? today : last;
+  const toDate = to < first ? first : to;
+  return {
+    kind: "calendar_month",
+    dates: datesBetween(first, toDate),
+    from: first,
+    to: toDate,
+    label: `${MONTHS[m - 1]} ${y}${toDate !== last ? " (to date)" : ""}`,
+  };
+}
+
+/** Any from–to, inclusive, in either order, capped at MAX_RANGE_DAYS. */
+export function periodBetween(a: string, b: string): Period {
+  const [from, to] = a <= b ? [a, b] : [b, a];
+  const dates = datesBetween(from, to);
+  const end = dates[dates.length - 1];
+  if (dates.length === 1) return { kind: "day", dates, from, to: from, label: shortDay(from) };
+  return { kind: "range", dates, from, to: end, label: `${shortDay(from)} – ${shortDay(end)}` };
 }
 
 /**
@@ -62,20 +118,70 @@ export function buildPeriod(kind: PeriodKind, endDate: string): Period {
  *
  * For a single day that is the SAME WEEKDAY last week, not yesterday — a duka's
  * Saturday looks nothing like its Tuesday, and comparing them manufactures
- * alarm. For longer periods it is the window immediately before, same length.
+ * alarm. For a named month it is the same days of the month before, so the
+ * 1st–15th of this month is held against the 1st–15th of last month, not a
+ * whole month that had twice the time. Otherwise it is the window immediately
+ * before, same length.
  */
 export function previousPeriod(p: Period): Period {
-  return p.kind === "day"
-    ? buildPeriod("day", shiftDate(p.to, -7))
-    : buildPeriod(p.kind, shiftDate(p.from, -1));
+  if (p.dates.length === 1) return buildPeriod("day", shiftDate(p.to, -7));
+  if (p.kind === "week" || p.kind === "month") return buildPeriod(p.kind, shiftDate(p.from, -1));
+  if (p.kind === "calendar_month") {
+    const [y, m] = p.from.split("-").map(Number);
+    const prev = calendarMonth(
+      `${m === 1 ? y - 1 : y}-${String(m === 1 ? 12 : m - 1).padStart(2, "0")}`,
+    );
+    const days = Math.min(p.dates.length, prev.dates.length);
+    return { ...prev, dates: prev.dates.slice(0, days), to: prev.dates[days - 1] };
+  }
+  const n = p.dates.length;
+  return periodBetween(shiftDate(p.from, -n), shiftDate(p.from, -1));
 }
 
-export function comparisonLabel(kind: PeriodKind): string {
-  return kind === "day"
-    ? "same day last week"
-    : kind === "week"
-      ? "previous 7 days"
-      : "previous 30 days";
+export function comparisonLabel(p: Period): string {
+  if (p.dates.length === 1) return "same day last week";
+  if (p.kind === "week") return "previous 7 days";
+  if (p.kind === "month") return "previous 30 days";
+  if (p.kind === "calendar_month") {
+    return p.label.endsWith("(to date)") ? "same days last month" : "previous month";
+  }
+  return `previous ${p.dates.length} days`;
+}
+
+/** The dates in words, for a report's letterhead. */
+export function periodDescription(p: Period): string {
+  if (p.dates.length === 1) return p.label;
+  if (p.kind === "range") return p.label;
+  return `${p.label} · ${shortDay(p.from)} – ${shortDay(p.to)}`;
+}
+
+/** A period as URL parameters, so a drill-down reports exactly the same days. */
+export function periodQuery(p: Period): string {
+  if (p.kind === "calendar_month") return `period=calendar_month&from=${p.from}`;
+  if (p.kind === "range") return `period=range&from=${p.from}&to=${p.to}`;
+  return `period=${p.kind}&end=${p.to}`;
+}
+
+/** Read a period back from URL parameters; anything malformed falls back. */
+export function periodFromParams(
+  params: { get(name: string): string | null },
+  fallback: "day" | "week" | "month" = "week",
+): Period {
+  const kind = params.get("period");
+  const from = params.get("from");
+  const to = params.get("to");
+  const end = params.get("end");
+  const iso = (s: string | null) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const today = businessDate();
+
+  if (kind === "calendar_month" && iso(from)) return calendarMonth(from!.slice(0, 7));
+  if (kind === "range" && iso(from) && iso(to)) {
+    return periodBetween(from! > today ? today : from!, to! > today ? today : to!);
+  }
+  if (kind === "day" || kind === "week" || kind === "month") {
+    return buildPeriod(kind, iso(end) && end! <= today ? end! : today);
+  }
+  return buildPeriod(fallback, today);
 }
 
 // ---------------------------------------------------------------------------
@@ -298,8 +404,7 @@ function lineCost(item: SaleItem): number | null {
   return round2(item.unit_cost * base);
 }
 
-export async function buildReport(kind: PeriodKind, endDate: string): Promise<PeriodReport> {
-  const period = buildPeriod(kind, endDate);
+export async function buildReport(period: Period): Promise<PeriodReport> {
   const prev = previousPeriod(period);
 
   // Read by indexed date range rather than scanning every row ever recorded.

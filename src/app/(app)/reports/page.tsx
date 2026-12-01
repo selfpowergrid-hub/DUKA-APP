@@ -1,15 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { useLiveQuery } from "dexie-react-hooks";
-import { buildReport, comparisonLabel, type PeriodKind } from "@/lib/reports";
+import { buildReport, comparisonLabel, periodDescription, periodQuery } from "@/lib/reports";
+import { useHistory, usePeriod } from "@/hooks/use-period";
+import { HistoryNotice, PeriodPicker } from "@/components/period-picker";
 import { chaseList, debtTotals, AGE_BUCKETS } from "@/lib/debt";
 import { REFUND_REASONS } from "@/lib/types";
 import { Button, Money, Notice } from "@/components/ui";
 import { ReportHeader } from "@/components/report-header";
-import { formatDay, money, qty, todayInNairobi } from "@/lib/format";
+import { formatDay, money, qty } from "@/lib/format";
 import { MOVEMENT_LABELS } from "@/lib/types";
 import { useSession } from "@/components/session-provider";
 
@@ -24,19 +26,15 @@ import { useSession } from "@/components/session-provider";
  * No charts: the brief puts charts and dashboards out of scope.
  */
 
-const PERIODS: Array<{ key: PeriodKind; label: string }> = [
-  { key: "day", label: "Day" },
-  { key: "week", label: "Week" },
-  { key: "month", label: "Month" },
-];
-
-export default function ReportsPage() {
-  const [kind, setKind] = useState<PeriodKind>("week");
-  const [endDate, setEndDate] = useState(todayInNairobi());
+function ReportsScreen() {
+  const [period, setPeriod] = usePeriod("week");
+  // The comparison period too: "vs last month" is only honest if last month is here.
+  const history = useHistory(period, true);
   const [shared, setShared] = useState<string | null>(null);
   const { session } = useSession();
+  const q = periodQuery(period);
 
-  const report = useLiveQuery(() => buildReport(kind, endDate), [kind, endDate]);
+  const report = useLiveQuery(() => buildReport(period), [period.kind, period.from, period.to]);
   // The chase queue is deliberately NOT scoped to the report period: "who do
   // I ring this week" is a question about now, not about the last 30 days.
   const chase = useLiveQuery(async () => chaseList(), []);
@@ -69,7 +67,7 @@ export default function ReportsPage() {
     const r = report!;
     const lines = [
       `${session?.shop_name ?? "Duka"} — ${r.period.label}`,
-      r.period.kind === "day"
+      r.period.dates.length === 1
         ? formatDay(r.period.to)
         : `${formatDay(r.period.from)} to ${formatDay(r.period.to)}`,
       "",
@@ -81,7 +79,7 @@ export default function ReportsPage() {
       `Money in:     ${money(r.received.total)}`,
       `Sales:        ${r.sales.count}  (average ${money(r.sales.average)})`,
       "",
-      `vs ${comparisonLabel(r.period.kind)}: ${delta >= 0 ? "+" : ""}${money(delta)}`,
+      `vs ${comparisonLabel(r.period)}: ${delta >= 0 ? "+" : ""}${money(delta)}`,
     ];
     if (r.varianceTotal.countedDays > 0) {
       lines.push(
@@ -125,38 +123,11 @@ export default function ReportsPage() {
     <div className="mx-auto w-full max-w-6xl p-4 lg:p-6">
       <ReportHeader
         title="Reports"
-        period={
-          report.period.kind === "day"
-            ? formatDay(report.period.to)
-            : `${report.period.label} · ${formatDay(report.period.from)} to ${formatDay(report.period.to)}`
-        }
+        period={periodDescription(report.period)}
       />
 
-      <div className="no-print mb-4 flex flex-wrap items-baseline justify-end gap-3">
-        <input
-          type="date"
-          value={endDate}
-          max={todayInNairobi()}
-          onChange={(e) => setEndDate(e.target.value || todayInNairobi())}
-          className="no-print min-h-12 rounded-xl border border-line bg-surface px-4 text-base"
-        />
-      </div>
-
-      <div className="no-print mb-4 grid grid-cols-3 gap-2">
-        {PERIODS.map((p) => (
-          <button
-            key={p.key}
-            onClick={() => setKind(p.key)}
-            className={`min-h-12 rounded-xl border text-base font-semibold ${
-              kind === p.key
-                ? "border-brand bg-brand text-white"
-                : "border-line bg-surface text-muted"
-            }`}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
+      <PeriodPicker period={period} onChange={setPeriod} />
+      <HistoryNotice status={history.status} from={history.from} />
 
       {/* Navigation, so it sits where navigation belongs: above the summary
           rather than beneath a screenful of it. These are the only useful
@@ -167,23 +138,23 @@ export default function ReportsPage() {
           the one on screen. */}
       <div className="no-print mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
         <DetailLink
-          href={`/reports/products?period=${kind}&end=${endDate}`}
+          href={`/reports/products?${q}`}
           title="Products"
           hint="Sold, left, earned"
         />
         <DetailLink
-          href={`/reports/stock?period=${kind}&end=${endDate}`}
+          href={`/reports/stock?${q}`}
           title="Stock ledger"
           hint="Opening to closing"
         />
         <DetailLink
-          href={`/reports/trading?period=${kind}&end=${endDate}`}
+          href={`/reports/trading?${q}`}
           title="Profit & loss"
           hint="Down to net profit"
         />
         <DetailLink href="/expenses" title="Expenses" hint="Rent, wages, transport" />
         <DetailLink
-          href={`/reports/purchases?period=${kind}&end=${endDate}`}
+          href={`/reports/purchases?${q}`}
           title="Purchases"
           hint="Stock bought, how paid"
         />
@@ -193,7 +164,7 @@ export default function ReportsPage() {
             ignore links. */}
         {dispensedCount !== undefined && dispensedCount > 0 && (
           <DetailLink
-            href={`/reports/dispensing?period=${kind}&end=${endDate}`}
+            href={`/reports/dispensing?${q}`}
             title="Dispensing"
             hint="Prescriptions given"
           />
@@ -279,7 +250,7 @@ export default function ReportsPage() {
             <dl className="mt-3 flex flex-col gap-1 border-t border-line pt-3 text-base">
               <Row label="Average sale" value={<Money value={sales.average} />} />
               <Row
-                label={`vs ${comparisonLabel(report.period.kind)}`}
+                label={`vs ${comparisonLabel(report.period)}`}
                 value={
                   previous.count === 0 ? (
                     <span className="text-muted">no data</span>
@@ -422,7 +393,7 @@ export default function ReportsPage() {
           </div>
 
           {/* ------------------------------------------------ top sellers --- */}
-          {report.period.kind !== "day" && (
+          {report.period.dates.length > 1 && (
             <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
               <h2 className="text-lg font-bold">Top sellers</h2>
               <p className="mb-2 text-sm text-muted">By money taken.</p>
@@ -455,7 +426,7 @@ export default function ReportsPage() {
           )}
 
           {/* ------------------------------------------------ slow movers --- */}
-          {report.period.kind !== "day" && (
+          {report.period.dates.length > 1 && (
             <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
               <h2 className="text-lg font-bold">Not sold at all</h2>
               <p className="mb-2 text-sm text-muted">
@@ -480,7 +451,7 @@ export default function ReportsPage() {
           )}
 
           {/* -------------------------------------------- stock movement --- */}
-          {report.period.kind !== "day" && (
+          {report.period.dates.length > 1 && (
             <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
               <h2 className="text-lg font-bold">Stock movement</h2>
               <p className="mb-2 text-sm text-muted">
@@ -514,7 +485,7 @@ export default function ReportsPage() {
           )}
 
           {/* ------------------------------------------------ stock value --- */}
-          {report.period.kind === "month" && (
+          {report.period.dates.length >= 28 && (
             <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
               <h2 className="text-lg font-bold">Stock on hand today</h2>
               <p className="mb-2 text-sm text-muted">
@@ -719,5 +690,13 @@ function DetailLink({ href, title, hint }: { href: string; title: string; hint: 
       </span>
       <span className="block truncate text-sm text-muted">{hint}</span>
     </Link>
+  );
+}
+
+export default function ReportsPage() {
+  return (
+    <Suspense fallback={<div className="p-4 text-muted">Loading…</div>}>
+      <ReportsScreen />
+    </Suspense>
   );
 }

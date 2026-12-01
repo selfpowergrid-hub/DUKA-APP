@@ -4,11 +4,13 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
-import { buildPeriod, type PeriodKind } from "@/lib/reports";
+import { periodDescription } from "@/lib/reports";
+import { useHistory, usePeriod } from "@/hooks/use-period";
+import { HistoryNotice, PeriodPicker } from "@/components/period-picker";
 import { productLines, stockCard } from "@/lib/report-detail";
 import { Button, Input, Money } from "@/components/ui";
 import { ReportHeader } from "@/components/report-header";
-import { formatClock, formatDay, money, qty, todayInNairobi } from "@/lib/format";
+import { formatClock, formatDay, money, qty } from "@/lib/format";
 import { MOVEMENT_LABELS } from "@/lib/types";
 
 /**
@@ -25,17 +27,17 @@ import { MOVEMENT_LABELS } from "@/lib/types";
  */
 function StockLedger() {
   const params = useSearchParams();
-  const kind = (params.get("period") as PeriodKind) ?? "week";
-  const end = params.get("end") ?? todayInNairobi();
-  const period = buildPeriod(kind, end);
+  const [period, setPeriod] = usePeriod("week");
+  // Reaching past the days this phone keeps fetches the rest; never a partial total.
+  const history = useHistory(period);
 
   const [search, setSearch] = useState("");
   const [picked, setPicked] = useState<string | null>(params.get("id"));
 
-  const lines = useLiveQuery(async () => productLines(period), [kind, end]);
+  const lines = useLiveQuery(async () => productLines(period), [period.kind, period.from, period.to]);
   const card = useLiveQuery(
     async () => (picked ? stockCard(picked, period) : null),
-    [picked, kind, end],
+    [picked, period.from, period.to],
   );
 
   if (!lines) return <div className="p-4 text-muted">Loading…</div>;
@@ -59,7 +61,10 @@ function StockLedger() {
         </Link>
       </div>
 
-      <ReportHeader title="Stock ledger" period={period.label} />
+      <ReportHeader title="Stock ledger" period={periodDescription(period)} />
+
+      <PeriodPicker period={period} onChange={setPeriod} />
+      <HistoryNotice status={history.status} from={history.from} />
 
       {!picked ? (
         <>

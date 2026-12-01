@@ -905,11 +905,42 @@ write no movements, and never appear in the low-stock list.
 
 ## Reports
 
-One screen, three periods — Day, Week, Month — showing the same blocks throughout. Deliberately
-not a menu of twelve reports: the operator guidance is blunt that *"reports nobody owns are
-reports nobody reads"*, and the recommended rhythm is five minutes daily, thirty weekly, an hour
-monthly. Everything is computed from IndexedDB, so reports work with the radio off like every
-other screen.
+One screen showing the same blocks for any period. Deliberately not a menu of twelve reports: the
+operator guidance is blunt that *"reports nobody owns are reports nobody reads"*, and the
+recommended rhythm is five minutes daily, thirty weekly, an hour monthly. Everything is computed
+from IndexedDB, so reports work with the radio off like every other screen.
+
+### Choosing the period
+
+`PeriodPicker` offers the everyday questions in one tap — Today, Yesterday, Last 7 days, Last 30
+days, This month, Last month — and, behind "Choose dates…", **any named month** or **any from–to
+range** up to `MAX_RANGE_DAYS` (366). The period lives in the URL (`periodQuery` /
+`periodFromParams`), so a refresh, Back, a shared link and every drill-down report exactly the same
+days; old `?period=week&end=…` links still work.
+
+- The **current month runs to today**, labelled "(to date)": future days would only dilute it.
+- **Comparisons are like for like.** A single day against the same weekday last week; a named
+  month against the previous month — and a month *to date* against the **same days** of the month
+  before, so the 1st–15th is never held against a whole month; a range against the same number of
+  days just before it.
+- Sections that only make sense over time (top sellers, slow movers, shrink) appear for any
+  period longer than a day; the stock snapshot for any period of four weeks or more.
+
+### History older than the phone keeps
+
+The regular sync keeps 62 days. A month or range reaching further back used to be impossible to
+choose; had it been possible, the report would have read a partial history and shown a total that
+was simply wrong — the worst thing a report can do, because nobody can tell. Now `useHistory`
+calls `ensureHistory(from)`, which fetches exactly the gap (sales, their lines, movements, cash
+counts, refunds, expenses, dispensing) from the server, overlapping the window by a day, and marks
+it kept for 24 hours so pruning leaves it alone while the report is in use. The comparison period
+is covered too. Reports read live, so the figures fill in as the rows land, under a notice that
+says so. **Offline or signed out, the notice says the figures are not the full picture** instead of
+showing them as if they were. The products and stock reports work back from today's stock through
+every movement since the period began, which is why the fetched gap joins the regular window rather
+than covering only the period itself. `test:periods` pins the date arithmetic; `test:history`
+proves an old month's totals match the server, its stock ledger balances, and the kept history is
+released afterwards.
 
 Blocks: sales with the cash/M-Pesa split, a comparison against the previous period, **cash
 variance day by day**, sales by attendant, top sellers, stock that did not move, gross profit,
