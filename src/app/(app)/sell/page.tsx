@@ -553,14 +553,21 @@ export default function SellPage() {
       <aside className="lg:sticky lg:top-6 lg:self-start">
         {stage === "cart" && (
           <div className={lines.length ? "px-4 lg:px-0" : "hidden lg:block"}>
-            <div className="rounded-2xl border border-line bg-surface p-3 shadow-sm lg:p-4 lg:shadow-md">
-              <div className="flex items-center justify-between mb-2">
-                <h2 className="hidden text-lg font-bold lg:block">Current sale</h2>
+            <div className="rounded-2xl border border-line bg-surface p-3 shadow-sm lg:p-5 lg:shadow-md">
+              <div className="mb-1 flex min-h-11 items-center justify-between gap-2">
+                <h2 className="hidden items-center gap-2 text-lg font-bold lg:flex">
+                  Current sale
+                  {lines.length > 0 && (
+                    <span className="tabular rounded-full bg-brand-soft px-2.5 py-0.5 text-sm font-bold text-brand-dark">
+                      {lines.length}
+                    </span>
+                  )}
+                </h2>
                 {lines.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setLines([])}
-                    className="text-xs font-semibold text-danger hover:underline ml-auto"
+                    className="ml-auto min-h-11 rounded-lg px-3 text-sm font-semibold text-danger transition-colors hover:bg-danger-soft"
                   >
                     Clear cart
                   </button>
@@ -568,48 +575,95 @@ export default function SellPage() {
               </div>
 
               {lines.length === 0 ? (
-                <p className="py-10 text-center text-muted">Tap a product to start a sale.</p>
+                <div className="flex flex-col items-center gap-3 py-12 text-center">
+                  <span className="flex h-16 w-16 items-center justify-center rounded-full bg-panel text-muted">
+                    <svg
+                      aria-hidden
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={1.75}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="h-8 w-8"
+                    >
+                      <path d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2" />
+                      <circle cx="9.5" cy="19.5" r="1.25" />
+                      <circle cx="17" cy="19.5" r="1.25" />
+                    </svg>
+                  </span>
+                  <div>
+                    <p className="font-semibold">No items yet</p>
+                    <p className="text-sm text-muted">Tap a product to start a sale.</p>
+                  </div>
+                </div>
               ) : (
                 <ul className="flex max-h-[45vh] flex-col divide-y divide-line overflow-y-auto lg:max-h-[calc(100dvh-22rem)]">
                   {lines.map((l) => {
                     const key = keyOf(l);
                     const step = l.fractional ? 0.5 : 1;
                     return (
-                      <li key={key} className="py-2.5">
+                      <li key={key} className="py-3">
                         {/* Name and money on their own row, controls beneath.
                             Squeezing all four onto one line wrapped the price
-                            across three lines on a phone. */}
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="flex min-w-0 items-baseline gap-1.5">
-                            <span className="truncate font-semibold">{l.name}</span>
-                            {/* The measure is what tells two lines of the same
-                                drum apart, so it must never be truncated. */}
-                            {l.portion_name && (
-                              <span className="shrink-0 rounded bg-brand-soft px-1.5 text-sm font-semibold text-brand-dark">
-                                {l.portion_name}
+                            across three lines on a phone. The thumbnail is the
+                            same one as on the tile, so the eye can match the
+                            line to the product without reading. */}
+                        <div className="flex items-center gap-3">
+                          {photos.get(l.product_id) ? (
+                            <Thumb
+                              src={photos.get(l.product_id)!}
+                              className="h-11 w-11 shrink-0 rounded-lg object-cover"
+                            />
+                          ) : (
+                            <ProductMonogram
+                              name={l.name}
+                              className="h-11 w-11 shrink-0 rounded-lg text-lg"
+                            />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span className="flex min-w-0 items-baseline gap-1.5">
+                                <span className="truncate font-semibold">{l.name}</span>
+                                {/* The measure is what tells two lines of the same
+                                    drum apart, so it must never be truncated. */}
+                                {l.portion_name && (
+                                  <span className="shrink-0 rounded bg-brand-soft px-1.5 text-sm font-semibold text-brand-dark">
+                                    {l.portion_name}
+                                  </span>
+                                )}
                               </span>
-                            )}
-                          </span>
-                          <span className="tabular shrink-0 font-bold">
-                            {money(l.unit_price * l.quantity)}
-                          </span>
+                              <span className="tabular shrink-0 font-bold">
+                                {money(l.unit_price * l.quantity)}
+                              </span>
+                            </div>
+                            <span className="tabular block truncate text-sm text-muted">
+                              {money(l.unit_price)} each
+                              {l.portion_factor ? (
+                                <span className="ml-1">
+                                  &#183; {qty(l.quantity * l.portion_factor)} {l.unit}
+                                </span>
+                              ) : null}
+                            </span>
+                          </div>
                         </div>
 
-                        <div className="mt-1.5 flex items-center justify-between gap-2">
-                          <span className="tabular truncate text-sm text-muted">
-                            {money(l.unit_price)} each
-                            {l.portion_factor ? (
-                              <span className="ml-1">
-                                &#183; {qty(l.quantity * l.portion_factor)} {l.unit}
-                              </span>
-                            ) : null}
-                          </span>
+                        <div className="mt-2 flex items-center justify-between gap-2 pl-14">
+                          <button
+                            onClick={() => setQuantity(key, 0)}
+                            aria-label={`Remove ${l.name}`}
+                            className="min-h-11 rounded-lg px-2 text-sm font-semibold text-muted transition-colors hover:text-danger active:text-danger"
+                          >
+                            Remove
+                          </button>
 
-                          <span className="flex shrink-0 items-center gap-1">
+                          {/* One stepper, not three loose boxes: − qty + read as
+                              a single control, which is what they are. */}
+                          <span className="flex shrink-0 items-center overflow-hidden rounded-xl border border-line bg-surface">
                         <button
                           onClick={() => setQuantity(key, l.quantity - step)}
                           aria-label={`Reduce ${l.name}`}
-                          className="h-12 w-12 shrink-0 rounded-xl border border-line text-2xl leading-none font-bold active:bg-panel"
+                          className="h-12 w-12 shrink-0 text-2xl leading-none font-bold transition-colors hover:bg-panel active:bg-panel"
                         >
                           &#8722;
                         </button>
@@ -633,7 +687,7 @@ export default function SellPage() {
                                 setQtyDraft("");
                               }
                             }}
-                            className="tabular h-12 w-16 shrink-0 rounded-xl border-2 border-brand bg-surface text-center text-lg font-bold outline-none"
+                            className="tabular h-12 w-16 shrink-0 border-x-2 border-brand bg-surface text-center text-lg font-bold outline-none"
                           />
                         ) : (
                           <button
@@ -642,7 +696,7 @@ export default function SellPage() {
                               setQtyDraft(String(l.quantity));
                             }}
                             aria-label={`Type quantity for ${l.name}`}
-                            className="tabular h-12 w-14 shrink-0 rounded-xl border border-dashed border-line text-center text-lg font-bold active:bg-panel"
+                            className="tabular h-12 w-14 shrink-0 border-x border-line bg-panel/60 text-center text-lg font-bold transition-colors hover:bg-panel active:bg-panel"
                           >
                             {qty(l.quantity)}
                           </button>
@@ -651,16 +705,9 @@ export default function SellPage() {
                         <button
                           onClick={() => setQuantity(key, l.quantity + step)}
                           aria-label={`Add ${l.name}`}
-                          className="h-12 w-12 shrink-0 rounded-xl border border-line text-2xl leading-none font-bold active:bg-panel"
+                          className="h-12 w-12 shrink-0 text-2xl leading-none font-bold transition-colors hover:bg-panel active:bg-panel"
                         >
                           +
-                        </button>
-                        <button
-                          onClick={() => setQuantity(key, 0)}
-                          aria-label={`Remove ${l.name}`}
-                          className="h-12 w-10 shrink-0 rounded-xl text-xl leading-none text-muted active:text-danger"
-                        >
-                          &#215;
                         </button>
                           </span>
                         </div>
@@ -673,15 +720,22 @@ export default function SellPage() {
               {/* Desktop total + Charge. On smaller screens this is the pinned
                   bar below, which stays in thumb reach. */}
               {lines.length > 0 && (
-                <div className="mt-3 hidden border-t border-line pt-3 lg:block">
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-sm text-muted">
-                      {lines.length} item{lines.length === 1 ? "" : "s"}
-                    </span>
+                <div className="mt-2 hidden border-t border-dashed border-line pt-4 lg:block">
+                  <div className="flex items-end justify-between gap-3">
+                    <div>
+                      <div className="text-lg font-bold">Total</div>
+                      <div className="text-sm text-muted">
+                        {lines.length} item{lines.length === 1 ? "" : "s"}
+                      </div>
+                    </div>
                     <span className="tabular text-3xl font-bold">{money(total)}</span>
                   </div>
-                  <Button size="lg" className="mt-3 w-full" onClick={() => setStage("pay")}>
-                    Charge
+                  <Button
+                    size="lg"
+                    className="mt-4 w-full shadow-md"
+                    onClick={() => setStage("pay")}
+                  >
+                    Charge &rarr;
                   </Button>
                 </div>
               )}
