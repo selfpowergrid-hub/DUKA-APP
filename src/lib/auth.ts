@@ -2,7 +2,7 @@
 
 import { clearLocalData, db, META_KEYS, metaGet, metaSet } from "./db";
 import { ephemeralSupabase, supabase } from "./supabase";
-import { MAX_ATTEMPTS, pullAll } from "./sync";
+import { getStatus, isAuthLoss, kick, MAX_ATTEMPTS, pullAll, retryNow } from "./sync";
 import type { Session, StaffMember, UserRole } from "./types";
 
 /**
@@ -111,6 +111,54 @@ async function loadProfile(userId: string, email: string): Promise<Session> {
   };
 }
 
+/**
+ * Sign in again WITHOUT signing out: the way back when the server has stopped
+ * recognising this device but there is unsent work on it.
+ *
+ * Signing out would erase that work, and the login page is unreachable while
+ * the app holds a cached session — so before this existed there was no safe
+ * way out at all. This keeps everything local, refreshes the server's token,
+ * and lets the queue go. It refuses a DIFFERENT account (local data belongs to
+ * the cached one, and must never be sent as someone else) and an account that
+ * is no longer part of the same shop.
+ */
+export async function reauthenticate(password: string): Promise<Session> {
+  const cached = await cachedSession();
+  if (!cached) throw new Error("Not signed in on this device.");
+  if (!password) throw new Error("Enter your password.");
+
+  const sb = supabase();
+  const { data, error } = await sb.auth.signInWithPassword({
+    email: cached.email.trim().toLowerCase(),
+    password,
+  });
+  if (error) throw new Error(friendlyAuthError(error.message));
+  if (!data.user) throw new Error("Sign in failed");
+
+  if (data.user.id !== cached.user_id) {
+    // Same email, different account: it was deleted and created again. The
+    // work on this device belongs to the old one. Leave everything as it is.
+    await sb.auth.signOut({ scope: "local" }).catch(() => {});
+    throw new Error(
+      "This email now belongs to a different account than the one this device was used with. " +
+        "Nothing has been changed. Ask for help before signing out.",
+    );
+  }
+
+  const profile = await loadProfile(data.user.id, data.user.email ?? cached.email);
+  if (profile.shop_id !== cached.shop_id) {
+    await sb.auth.signOut({ scope: "local" }).catch(() => {});
+    throw new Error("This account is no longer part of the same shop. Nothing has been changed.");
+  }
+
+  // Role or names may have changed while the sign-in was lapsed.
+  await metaSet(META_KEYS.session, profile);
+  // Anything waiting goes now, not at the next poll.
+  await retryNow();
+  kick();
+  return profile;
+}
+
 export async function signOut(): Promise<void> {
   const all = await db.outbox.toArray();
   if (all.length > 0) {
@@ -119,6 +167,15 @@ export async function signOut(): Promise<void> {
     // owner to "connect to the internet" for one of those is a dead end.
     // Distinguish it from genuinely pending work so the message points
     // somewhere that actually helps.
+    // Items held back only because the sign-in lapsed are not "rejected" —
+    // pointing the owner at Settings, where the only button discards them,
+    // is how unsent sales get thrown away.
+    if (all.some((e) => e.last_error && isAuthLoss(e.last_error)) || getStatus().authExpired) {
+      throw new Error(
+        `${all.length} item${all.length === 1 ? " is" : "s are"} waiting because your sign-in expired. ` +
+          `Sign in again at the top of the screen and they will send — do not discard them.`,
+      );
+    }
     const stuck = all.filter((e) => e.attempts >= MAX_ATTEMPTS);
     const pending = all.length - stuck.length;
 

@@ -12,8 +12,15 @@ export function SyncIndicator() {
 
   useEffect(() => subscribe(setStatus), []);
 
-  const dot = status.online ? (status.pending ? "bg-warn" : "bg-cash") : "bg-muted";
-  const label = status.online ? "Online" : "Offline";
+  const dot = status.authExpired
+    ? "bg-warn"
+    : status.online
+      ? status.pending
+        ? "bg-warn"
+        : "bg-cash"
+      : "bg-muted";
+  // An expired sign-in looks like "Online" but sends nothing — say so.
+  const label = status.authExpired ? "Sign in needed" : status.online ? "Online" : "Offline";
 
   return (
     <button

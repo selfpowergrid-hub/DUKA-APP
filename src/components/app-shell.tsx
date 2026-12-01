@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { SyncIndicator } from "./sync-indicator";
+import { SessionExpiredBanner } from "./session-expired-banner";
 import { useSession } from "./session-provider";
 import { signOut } from "@/lib/auth";
 
@@ -318,6 +319,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
 
         <main className="mx-auto w-full max-w-3xl flex-1 pb-28 lg:max-w-none lg:pb-10">
+          {/* On every screen: an expired sign-in blocks all sending, and the
+              user must be told where they are, not only on Settings. */}
+          <SessionExpiredBanner />
           {children}
         </main>
       </div>

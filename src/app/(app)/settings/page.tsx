@@ -9,6 +9,7 @@ import {
   describeEntry,
   describeSyncError,
   discardOutboxEntry,
+  isAuthLoss,
   isMoneyEntry,
   requeueDiscarded,
   unsyncedReport,
@@ -47,6 +48,11 @@ const KIND_LABELS: Record<OutboxKind, string> = {
 
 export default function SettingsPage() {
   const { session, refresh } = useSession();
+  /** Parked only because the server did not know who sent it — not refused. */
+  const waitingOnSignIn = (err: string | null) => {
+    const m = (err ?? "").toLowerCase();
+    return isAuthLoss(m) || (session?.role === "owner" && m.includes("row-level security"));
+  };
   const router = useRouter();
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -258,6 +264,14 @@ export default function SettingsPage() {
                         </Button>
                       </div>
                     </div>
+                  ) : waitingOnSignIn(e.last_error) ? (
+                    // Held back only because the server did not know who sent
+                    // it. Discarding would throw away good work; signing in
+                    // again sends it. So the button is not offered at all.
+                    <p className="mt-2 text-sm font-semibold text-ink">
+                      Nothing is wrong with this item. Sign in again at the top of the screen and it
+                      sends by itself.
+                    </p>
                   ) : (
                     <Button
                       variant="neutral"

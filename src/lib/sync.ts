@@ -1,7 +1,7 @@
 "use client";
 
 import { db, META_KEYS, metaGet, metaSet } from "./db";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { isAuthRetryableFetchError, type SupabaseClient } from "@supabase/supabase-js";
 import { supabase, isSupabaseConfigured } from "./supabase";
 import { MONEY_KINDS } from "./types";
 import type { DiscardedEntry, OutboxEntry, Product, Session } from "./types";
@@ -33,6 +33,12 @@ export type SyncStatus = {
   syncing: boolean;
   lastError: string | null;
   lastSyncAt: number | null;
+  /**
+   * The server no longer recognises this device's sign-in. The till keeps
+   * working from the cached session, but nothing can be sent until the user
+   * signs in again — and the app must ASK, because waiting will not fix it.
+   */
+  authExpired: boolean;
 };
 
 type Listener = (s: SyncStatus) => void;
@@ -44,6 +50,7 @@ let status: SyncStatus = {
   syncing: false,
   lastError: null,
   lastSyncAt: null,
+  authExpired: false,
 };
 
 const listeners = new Set<Listener>();
@@ -441,6 +448,25 @@ export function isPermanent(message: string): boolean {
   );
 }
 
+/**
+ * The server did not know who sent this. Every RPC raises "no shop for current
+ * user" when auth.uid() is null — which is what an anonymous request is — and
+ * PostgREST reports a dead token as "JWT expired" / PGRST301. None of these say
+ * anything about the RECORD: the same entry succeeds once the device signs in
+ * again, so they must never count against it.
+ */
+export function isAuthLoss(message: string): boolean {
+  const m = message.toLowerCase();
+  return (
+    m.includes("no shop for current user") ||
+    m.includes("jwt expired") ||
+    m.includes("invalid jwt") ||
+    m.includes("jwt is expired") ||
+    m.includes("pgrst301") ||
+    m.includes("pgrst303")
+  );
+}
+
 /** "Could not find the function / table …" — a migration has not been run yet. */
 export function isMissingMigration(message: string): boolean {
   const m = message.toLowerCase();
@@ -460,6 +486,9 @@ export function isMissingMigration(message: string): boolean {
 export function describeSyncError(message: string): string {
   const raw = message.replace(/^rejected:\s*/i, "");
   const m = raw.toLowerCase();
+  if (isAuthLoss(m)) {
+    return "The server did not recognise this phone's sign-in (it had expired). It is kept safe and sends by itself once you sign in again at the top of the screen — do not discard it.";
+  }
   if (isMissingMigration(m)) {
     return "The shop's database needs an update before this can be sent (see supabase/check_migrations.sql). It is kept safe and will send by itself once the update is run — do not discard it.";
   }
@@ -1018,6 +1047,74 @@ export async function retryNow(): Promise<number> {
     .modify({ next_attempt_at: now });
 }
 
+/**
+ * Does the SERVER still know who this device is?
+ *
+ * The app boots from a session cached in IndexedDB so the till works offline,
+ * but every write is authorised by Supabase's own token, which can lapse
+ * independently: a long time away, cleared site cookies, a refresh refused.
+ * Sending with no token goes out as an anonymous caller, and the server
+ * refuses every record — which is how five honest entries once ended up
+ * marked "stuck" with nothing wrong with any of them.
+ *
+ *   ok       a valid session for the SAME user as the cached one
+ *   expired  no session, a refresh the server refused, or a different user
+ *   unknown  could not tell — the network failed mid-check; try again later
+ */
+export async function serverAuthState(session: Session): Promise<"ok" | "expired" | "unknown"> {
+  try {
+    // getSession() refreshes an expired access token when it can.
+    const { data, error } = await supabase().auth.getSession();
+    if (error) return isAuthRetryableFetchError(error) ? "unknown" : "expired";
+    if (!data.session) return "expired";
+    return data.session.user?.id === session.user_id ? "ok" : "expired";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Whether the previous cycle found the server sign-in good. */
+let authWasOk = false;
+/** Last time a push's auth error was answered with a token refresh. */
+let lastRefreshAt = 0;
+
+/**
+ * Put back entries that were parked only because the server did not know who
+ * sent them. They were never refused on their merits, and will go through now
+ * that it does.
+ *
+ * Run once each time the sign-in is (re)confirmed — not every cycle — so an
+ * entry that is genuinely refused cannot loop. For an OWNER a row-level-security
+ * refusal is included: an owner may write everything in their shop, so RLS
+ * refusing one meant the request arrived with no identity, not too little.
+ */
+export async function repairAuthParked(session: Session): Promise<number> {
+  const owner = session.role === "owner";
+  const signInFault = (error: string | null) => {
+    const err = (error ?? "").toLowerCase();
+    return !!err && (isAuthLoss(err) || (owner && err.includes("row-level security")));
+  };
+
+  const parked = await db.outbox
+    .filter((e) => signInFault(e.last_error))
+    .modify({ attempts: 0, next_attempt_at: 0, last_error: null });
+
+  // Entries already moved to the archive for the same non-reason — "Stop
+  // trying to send this", pressed because the screen said they were refused.
+  // Every row carries its own uuid and every server write is ON CONFLICT DO
+  // NOTHING, so sending one again can never duplicate it.
+  const archived = await db.discarded.filter((d) => signInFault(d.last_error)).toArray();
+  if (archived.length) {
+    await db.transaction("rw", [db.outbox, db.discarded], async () => {
+      for (const a of archived.sort((x, y) => x.created_at - y.created_at)) {
+        await db.outbox.add(outboxEntry(a.kind, a.entity_id, a.payload));
+        await db.discarded.delete(a.id);
+      }
+    });
+  }
+  return parked + archived.length;
+}
+
 export async function flush(): Promise<void> {
   // A save while a cycle is running must not wait for the 30-second poll:
   // note it, and run again the moment this cycle ends.
@@ -1039,6 +1136,26 @@ export async function flush(): Promise<void> {
   emit({ syncing: true });
 
   try {
+    // Before sending ANYTHING, and before pulling: is the server still going
+    // to know who we are? Sending without a sign-in gets every record refused;
+    // pulling without one gets empty answers, and the replace-all reference
+    // data (portions) would be wiped by them. So with no sign-in, do neither —
+    // keep everything queued and untouched, and ask the user to sign in.
+    const auth = await serverAuthState(session);
+    if (auth !== "ok") {
+      authWasOk = false;
+      if (auth === "expired") {
+        emit({ authExpired: true, lastError: "Your sign-in has expired. Sign in again to send." });
+      }
+      return;
+    }
+    if (!authWasOk) {
+      // Signed in (again): anything parked by an earlier lapse goes back in.
+      authWasOk = true;
+      await repairAuthParked(session);
+    }
+    if (status.authExpired) emit({ authExpired: false, lastError: null });
+
     const now = Date.now();
     const due = (await db.outbox.orderBy("seq").toArray()).filter(
       (e) => e.next_attempt_at <= now,
@@ -1055,6 +1172,32 @@ export async function flush(): Promise<void> {
         collectProductIds(entry, touchedProducts);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
+
+        // The server did not know who sent it — the token died between the
+        // check above and this request. Not this entry's fault, so it is never
+        // counted against it. Refresh once and go again; if the server will not
+        // refresh, the user has to sign in.
+        if (isAuthLoss(message)) {
+          hardFailure = true;
+          if (Date.now() - lastRefreshAt > 60_000) {
+            lastRefreshAt = Date.now();
+            let refreshError: unknown = null;
+            try {
+              refreshError = (await supabase().auth.refreshSession()).error;
+            } catch (e) {
+              refreshError = e;
+            }
+            if (!refreshError) {
+              rerun = true;
+              break;
+            }
+            if (isAuthRetryableFetchError(refreshError)) break; // just the network
+          }
+          authWasOk = false;
+          emit({ authExpired: true, lastError: message });
+          break;
+        }
+
         const attempts = entry.attempts + 1;
 
         // Two ways an entry earns a park instead of a retry: the error shape

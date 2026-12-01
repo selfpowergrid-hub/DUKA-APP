@@ -1060,6 +1060,37 @@ out mid-shift: the till keeps working and sync resumes when a real session retur
 
 Signing out erases the local copy, so it is **blocked while sales are still waiting to sync**.
 
+**"Sync resumes when a real session returns" was not true on its own**, and a shop found out.
+The cached session and Supabase's token are two different things, and the sync loop only checked
+the first. When the token lapsed (a long absence, cleared site data, a refused refresh) every send
+went out anonymous; the server answered `no shop for current user` (`auth.uid()` is null, so
+`current_shop_id()` is null) or a row-level-security refusal; after eight tries each honest record
+was marked stuck, and the only button on offer was "Stop trying to send this". Signing out was
+blocked, and the login page redirected back to the till. There was no safe way out.
+
+Now:
+
+- **Before sending or pulling, `flush` asks Supabase whether the server still knows this device**
+  (`serverAuthState`: a valid session for the *same* user). If not, nothing goes out and nothing is
+  pulled — an anonymous pull reads empty tables, and the replace-all reference data would be wiped
+  by them — and no entry is counted against.
+- **A banner on every screen** asks for the password and calls `reauthenticate`, which signs in
+  *without* signing out: local data is untouched, a different account or a different shop is
+  refused, and the queue goes at once.
+- **A send that fails for an auth reason mid-cycle** (`isAuthLoss`: `no shop for current user`,
+  `JWT expired`, PGRST301) refreshes the token once and retries; it never counts against the entry.
+- **Repair**: each time the sign-in is (re)confirmed, `repairAuthParked` re-queues every entry
+  parked for an auth reason — for an owner, RLS refusals too, since an owner may write everything
+  in the shop — and restores any the user had already archived with "Stop trying to send this".
+  Every row has a client uuid and every server write is `ON CONFLICT DO NOTHING`, so re-sending
+  cannot duplicate.
+- Settings no longer offers "Stop trying to send this" on those entries, and the sign-out refusal
+  says to sign in again rather than to resolve them in Settings.
+
+`npm run test:push` reproduces the shop's state exactly — five parked entries, one archived — and
+proves they all go after one sign-in, that a wrong password costs nothing, and that a lapse
+mid-shift holds work instead of burning it.
+
 ### Pulling more than 1,000 rows
 
 Supabase returns at most 1,000 rows per request and drops the rest **silently**. Every pull goes

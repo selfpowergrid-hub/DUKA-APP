@@ -67,6 +67,14 @@ export const HELP: HelpSection[] = [
         ],
         keywords: "offline no network airtime data bundle sync",
       },
+      {
+        q: "It says my sign-in has expired",
+        a: [
+          "The server has stopped recognising this phone — after a long time away, or if the browser's site data was cleared. You can keep selling; everything is saved on the phone.",
+          "Type your password in the box at the top of the screen. Everything waiting is sent at once. Do not sign out and do not press \"Stop trying to send this\": signing out erases what has not been sent yet.",
+        ],
+        keywords: "sign in expired login stuck pending not sending no shop for current user",
+      },
     ],
   },
   {
