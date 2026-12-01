@@ -314,8 +314,25 @@ export const HELP: HelpSection[] = [
       },
       {
         q: "I recorded the wrong delivery",
-        a: ["A saved purchase cannot be edited — its stock has already moved. Correct the count with Adjust stock. The supplier's account still shows the invoice as recorded: there is no credit note yet, so keep the supplier's own correction with your papers."],
+        a: [
+          "A saved purchase cannot be edited — its stock has already moved.",
+          "If goods were invoiced but never came, record a credit note with the reason Short delivery: it takes them off the shelf count and, once the supplier agrees, off what you owe. For any other mistake in the count, use Adjust stock.",
+        ],
         keywords: "wrong mistake edit delete purchase",
+      },
+      {
+        q: "Sending goods back to a supplier",
+        a: [
+          "Manage, Suppliers, tap the supplier, then Return goods / credit note. Owner only.",
+          "Choose why (expired, damaged, wrong item, short delivery), optionally the delivery they came on, then the items and how many. They leave the shelf the moment you save.",
+          "Then say how the supplier made good: off what you owe, or money back. Money back into the till makes tonight's drawer heavier, and Closing expects that.",
+        ],
+        keywords: "return supplier credit note expired damaged send back refund",
+      },
+      {
+        q: "The supplier overcharged me",
+        a: ["Record a credit note with the reason Overcharged. No goods go back; only the amount the supplier agreed comes off what you owe."],
+        keywords: "overcharge price wrong invoice credit note discount",
       },
     ],
   },

@@ -36,9 +36,11 @@ Create a project at [supabase.com](https://supabase.com), then in **SQL Editor**
 17. `supabase/migrations/0014_dispensing_records.sql` — the prescription-only register
 18. `supabase/migrations/0015_staff_management.sql` — staff roster, revoke/remove, email auto-confirm
 19. `supabase/migrations/0016_suppliers_and_purchases.sql` — suppliers, purchases, supplier payments
-20. `supabase/seed.sql` — 20 realistic duka products with opening stock
+20. `supabase/migrations/0017a_supplier_return_enum.sql` — movement reason `supplier_return`
+21. `supabase/migrations/0017b_supplier_credit_notes.sql` — supplier credit notes and returns
+22. `supabase/seed.sql` — 20 realistic duka products with opening stock
 
-**0003a/0003b, 0007a/0007b and 0009a/0009b must each be run as two separate statements**, not pasted
+**0003a/0003b, 0007a/0007b, 0009a/0009b and 0017a/0017b must each be run as two separate statements**, not pasted
 together: a new enum value cannot be used in the transaction that adds it, and the `b` file's
 check constraint references the values the `a` file creates. Every file is safe to re-run.
 
@@ -514,12 +516,58 @@ kept separate on purpose — all payments to suppliers in the period, which also
 balances; then by supplier, by product and each delivery with its lines. *Supplier balances*:
 what is owed, to whom, in 0–30 / 31–60 / 61–90 / 90+ day buckets.
 
-**Not built yet:** credit notes or returns to a supplier, editing a saved purchase (its stock has
-already moved — correct the count with Adjust stock), and purchase orders for goods not yet
-delivered.
+### Returns and credit notes
 
-`test:schema` covers the server rules (replays, cost, ownership, cross-shop refusal, append-only);
-`test:suppliers` covers the offline path, balances, ageing, Closing and the report.
+Migrations `0017a`/`0017b` (run as two separate statements — 0017a adds an enum value that 0017b's
+constraint uses). A credit note is the supplier agreeing the shop owes less, for one of six
+reasons: expired, damaged, wrong item, short delivery, overcharged, other.
+
+**The stock.** Goods going back leave as a new movement reason, `supplier_return`, carrying
+`supplier_credit_id`; the constraint refuses one without its credit note. It is deliberately not
+`damage` or `loss`: the supplier paid for it by crediting the shop, and folding it into shrink would
+make an honest return look like theft. The stock ledger reports it as its own *returned* figure and
+still balances. Under weighted average, stock going out leaves the unit cost untouched, so the
+trigger needs no change. A short delivery uses the same path — the goods were recorded but never
+came, so they come off the count. An overcharge moves no stock and the server refuses one that tries.
+
+**The money.** `settled_as` says how the supplier made good. *On account* takes it off what the
+shop owes. *Money back* (till, M-Pesa, own pocket or bank) leaves the balance alone — the supplier
+paid, they did not credit — and makes Closing expect a heavier drawer or M-Pesa, exactly as a
+supplier payment makes it expect a lighter one. So the balance is now
+`purchases − payments − credits settled on account`, and can go below zero.
+
+**The limits**, checked on the phone before anything is queued: nothing goes back that is not on
+the shelf, a return tied to a delivery cannot exceed what that delivery brought less what has
+already gone back against it, and a batch-tracked product names the batch that leaves (its stock is
+checked too). The credit amount starts at the goods' value at the delivery's price, and can be
+changed — suppliers often keep a handling fee.
+
+`sync_supplier_credit` writes the credit note and its movements in one transaction, checks the
+supplier, the delivery (same supplier, same shop) and every batch by hand because it runs as
+SECURITY DEFINER, and is owner-only.
+
+**Not built yet:** editing a saved purchase or credit note (corrections go through Adjust stock or
+a further credit), and purchase orders for goods not yet delivered.
+
+`test:schema` covers the server rules (replays, cost, ownership, cross-shop refusal, append-only,
+credit shapes); `test:suppliers` covers the offline path, balances, ageing, credits, Closing, the
+report and the stock ledger.
+
+### Saves go out the moment there is a connection
+
+Every write queues and calls `kick()`, so a save normally reaches the server within a second when
+online. Three gaps used to stretch that, all closed and covered by `test:push`:
+
+- A save made **while a sync cycle was running** (each cycle ends in a full pull, seconds long on
+  3G) was dropped until the next 30-second poll. Now the loop notes it and runs again the moment
+  the current cycle ends.
+- After a dropped connection, entries backed off for up to five minutes and **stayed backed off
+  once the connection returned**. Now the `online` event and the app returning to the screen make
+  every waiting entry due at once (`retryNow`).
+- **One entry succeeding** proves the network is up, so anything still backing off behind it goes
+  in the same run.
+
+Parked entries — refused for a reason the network cannot fix — keep their slow five-minute retry.
 
 ## Batches and expiry (running this in a chemist)
 
@@ -1067,7 +1115,7 @@ the rest of the schema.
 
 ## Deliberately not built
 
-Purchase orders (ordering ahead) · supplier credit notes · barcode scanning · multi-branch · discounts or promotions ·
+Purchase orders (ordering ahead) · barcode scanning · multi-branch · discounts or promotions ·
 VAT or eTIMS · M-Pesa Daraja / STK Push · receipt printers · charts and
 dashboards · dark mode · multi-currency · CSV import/export · SMS gateway.
 

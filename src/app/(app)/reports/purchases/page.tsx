@@ -10,6 +10,7 @@ import { useRequireOwner } from "@/components/require-owner";
 import { ReportHeader } from "@/components/report-header";
 import { Button, Money } from "@/components/ui";
 import { formatDay, money, qty, todayInNairobi } from "@/lib/format";
+import { SUPPLIER_CREDIT_REASONS } from "@/lib/types";
 
 const PERIODS: Array<{ key: PeriodKind; label: string }> = [
   { key: "day", label: "Day" },
@@ -158,6 +159,45 @@ function PurchasesReportScreen() {
                 <Money value={r.purchase.total} className="shrink-0 font-bold" />
               </button>
               {open === r.purchase.id && <DeliveryLines purchaseId={r.purchase.id} />}
+            </li>
+          ))}
+        </Section>
+      )}
+
+      {/* Returns and credits. Shown as their own section, never netted silently
+          into "Bought": a week with a big return should LOOK like one. */}
+      {report.credits.length > 0 && (
+        <Section
+          title="Returns and credit notes"
+          hint={`${money(report.creditsTotal)} credited · net purchases ${money(report.net)}`}
+        >
+          <li className="flex flex-wrap gap-x-6 gap-y-1 py-2.5 text-sm text-muted">
+            <span>Off supplier balances: {money(report.creditsOnAccount)}</span>
+            {report.refundsBySource.till_cash > 0 && (
+              <span>Cash back into the till: {money(report.refundsBySource.till_cash)}</span>
+            )}
+            {report.refundsBySource.mpesa > 0 && (
+              <span>To shop M-Pesa: {money(report.refundsBySource.mpesa)}</span>
+            )}
+            {report.refundsBySource.other > 0 && (
+              <span>To own pocket / bank: {money(report.refundsBySource.other)}</span>
+            )}
+          </li>
+          {report.credits.map((c) => (
+            <li key={c.credit.id} className="flex items-center justify-between gap-3 py-2.5">
+              <span className="min-w-0">
+                <span className="block truncate font-semibold">
+                  {c.supplierName}
+                  {c.credit.credit_ref && <span className="text-muted"> · {c.credit.credit_ref}</span>}
+                </span>
+                <span className="block text-sm text-muted">
+                  {formatDay(c.credit.business_date)} ·{" "}
+                  {SUPPLIER_CREDIT_REASONS.find((r) => r.key === c.credit.reason)?.label}
+                  {c.lineCount > 0 && ` · ${c.lineCount} item${c.lineCount === 1 ? "" : "s"} back`}
+                  {c.credit.settled_as === "account" ? " · on account" : " · refunded"}
+                </span>
+              </span>
+              <span className="tabular shrink-0 font-bold text-cash-dark">−{money(c.credit.amount)}</span>
             </li>
           ))}
         </Section>

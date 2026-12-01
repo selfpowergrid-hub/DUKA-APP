@@ -150,6 +150,7 @@ function Section({
                   {qty(r.opening)} at start · {qty(r.sold)} sold ·{" "}
                   <strong className="font-semibold text-ink">{qty(r.remaining)} left</strong>
                   {r.lost > 0 && <span className="text-danger"> · {qty(r.lost)} lost</span>}
+                  {r.returned > 0 && <span> · {qty(r.returned)} returned to supplier</span>}
                 </span>
               </span>
               <span className="shrink-0 text-right">

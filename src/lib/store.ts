@@ -36,6 +36,7 @@ import type {
   SaleItem,
   Session,
   StockMovement,
+  SupplierCredit,
   SupplierPayment,
   Unit,
 } from "./types";
@@ -98,9 +99,10 @@ export async function pendingDeltas(): Promise<Map<string, number>> {
       const opening = p.opening as { delta: number } | null | undefined;
       const product = p.product as { id: string } | undefined;
       if (opening && product) add(product.id, Number(opening.delta));
-    } else if (e.kind === "purchase") {
+    } else if (e.kind === "purchase" || e.kind === "supplier_credit") {
       // A delivery recorded offline must show on the shelf at once, exactly
-      // as a single restock does — or the owner records it twice.
+      // as a single restock does — or the owner records it twice. Goods sent
+      // back to a supplier leave the shelf at once for the same reason.
       const lines = (p.lines ?? []) as Array<{ product_id: string; delta: number }>;
       lines.forEach((l) => add(l.product_id, l.delta));
     }
@@ -1728,6 +1730,15 @@ export interface DayTotals {
   suppliersFromMpesa: number;
   /** Every supplier payment today, for the Closing breakdown. */
   supplierPayments: SupplierPayment[];
+  /**
+   * A supplier handing money BACK — a credit note settled in cash rather than
+   * on account. The drawer is heavier; without this it reads OVER, which is
+   * as unexplained as reading short.
+   */
+  refundedBySuppliersCash: number;
+  refundedBySuppliersMpesa: number;
+  /** Credit notes settled in money today, for the Closing breakdown. */
+  supplierRefunds: SupplierCredit[];
   /** Everything reversed today, including credit reversals. Not all money. */
   refundedTotal: number;
   /**
@@ -1742,13 +1753,22 @@ export interface DayTotals {
 }
 
 export async function dayTotals(date: string): Promise<DayTotals> {
-  const [sales, debtEntries, refunds, expenseRows, supplierPayments] = await Promise.all([
-    db.sales.where("business_date").equals(date).toArray(),
-    db.debt_entries.where("business_date").equals(date).toArray(),
-    db.refunds.where("business_date").equals(date).toArray(),
-    db.expenses.where("business_date").equals(date).toArray(),
-    db.supplier_payments.where("business_date").equals(date).toArray(),
-  ]);
+  const [sales, debtEntries, refunds, expenseRows, supplierPayments, supplierCredits] =
+    await Promise.all([
+      db.sales.where("business_date").equals(date).toArray(),
+      db.debt_entries.where("business_date").equals(date).toArray(),
+      db.refunds.where("business_date").equals(date).toArray(),
+      db.expenses.where("business_date").equals(date).toArray(),
+      db.supplier_payments.where("business_date").equals(date).toArray(),
+      db.supplier_credits.where("business_date").equals(date).toArray(),
+    ]);
+  const supplierRefunds = supplierCredits.filter((c) => c.settled_as !== "account");
+  const refundedBySuppliersCash = supplierRefunds
+    .filter((c) => c.settled_as === "till_cash")
+    .reduce((t, c) => t + c.amount, 0);
+  const refundedBySuppliersMpesa = supplierRefunds
+    .filter((c) => c.settled_as === "mpesa")
+    .reduce((t, c) => t + c.amount, 0);
   const suppliersFromTill = supplierPayments
     .filter((p) => p.paid_from === "till_cash")
     .reduce((t, p) => t + p.amount, 0);
@@ -1828,11 +1848,25 @@ export async function dayTotals(date: string): Promise<DayTotals> {
     suppliersFromTill: round2(suppliersFromTill),
     suppliersFromMpesa: round2(suppliersFromMpesa),
     supplierPayments: supplierPayments.sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    refundedBySuppliersCash: round2(refundedBySuppliersCash),
+    refundedBySuppliersMpesa: round2(refundedBySuppliersMpesa),
+    supplierRefunds: supplierRefunds.sort((a, b) => a.created_at.localeCompare(b.created_at)),
     expectedCash: round2(
-      cash + repaidCash + paidAtTillCash - refundedCash - spentFromTill - suppliersFromTill,
+      cash +
+        repaidCash +
+        paidAtTillCash +
+        refundedBySuppliersCash -
+        refundedCash -
+        spentFromTill -
+        suppliersFromTill,
     ),
     expectedMpesa: round2(
-      mpesa + repaidMpesa + paidAtTillMpesa - spentFromMpesa - suppliersFromMpesa,
+      mpesa +
+        repaidMpesa +
+        paidAtTillMpesa +
+        refundedBySuppliersMpesa -
+        spentFromMpesa -
+        suppliersFromMpesa,
     ),
   };
 }

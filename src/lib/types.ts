@@ -26,7 +26,9 @@ export type MovementReason =
   | "damage"
   | "loss"
   /** Goods coming back on a refund. Not `restock` — that is a purchase. */
-  | "return";
+  | "return"
+  /** Goods going BACK to a supplier, against a credit note. Always out. */
+  | "supplier_return";
 export type UserRole = "owner" | "attendant";
 
 export interface StaffMember {
@@ -80,6 +82,7 @@ export const MOVEMENT_LABELS: Record<MovementReason, string> = {
   damage: "Damaged",
   loss: "Lost or stolen",
   return: "Returned",
+  supplier_return: "Returned to supplier",
 };
 
 /** A shop member, pulled so reports can name who rang up what. */
@@ -428,6 +431,8 @@ export interface StockMovement {
    * has none.
    */
   purchase_id?: string | null;
+  /** The supplier credit note a `supplier_return` belongs to. */
+  supplier_credit_id?: string | null;
   note: string | null;
   note_ref: string | null;
   created_at: string;
@@ -481,6 +486,65 @@ export interface SupplierPayment {
   purchase_id: string | null;
   amount: number;
   paid_from: ExpenseSource;
+  note: string | null;
+  business_date: string;
+  created_at: string;
+  synced_at: string | null;
+}
+
+export type SupplierCreditReason =
+  | "expired"
+  | "damaged"
+  | "wrong_item"
+  | "short_delivery"
+  | "overcharged"
+  | "other";
+
+/** Why the supplier is crediting the shop. `goods` says whether stock goes back. */
+export const SUPPLIER_CREDIT_REASONS: Array<{
+  key: SupplierCreditReason;
+  label: string;
+  hint: string;
+  goods: "required" | "optional" | "none";
+}> = [
+  { key: "expired", label: "Expired goods", hint: "Sent back past their date", goods: "required" },
+  { key: "damaged", label: "Damaged goods", hint: "Broken, leaking, spoilt", goods: "required" },
+  { key: "wrong_item", label: "Wrong item", hint: "Not what was ordered", goods: "required" },
+  {
+    key: "short_delivery",
+    label: "Short delivery",
+    hint: "Invoiced, recorded, but never arrived",
+    goods: "required",
+  },
+  { key: "overcharged", label: "Overcharged", hint: "Price too high on the invoice", goods: "none" },
+  { key: "other", label: "Something else", hint: "Any other credit", goods: "optional" },
+];
+
+/**
+ * How the supplier made good. `account` takes it off what the shop owes;
+ * the rest mean money was handed BACK — the balance is untouched, and till
+ * cash or M-Pesa is heavier at Closing.
+ */
+export type CreditSettlement = "account" | "till_cash" | "mpesa" | "other";
+
+export const CREDIT_SETTLEMENTS: Array<{ key: CreditSettlement; label: string; hint: string }> = [
+  { key: "account", label: "Off what we owe", hint: "Credit on the supplier's account" },
+  { key: "till_cash", label: "Cash into the till", hint: "Tonight's drawer will be heavier" },
+  { key: "mpesa", label: "To shop M-Pesa", hint: "Expected M-Pesa goes up" },
+  { key: "other", label: "Own pocket or bank", hint: "Not into today's takings" },
+];
+
+/** A supplier credit note. Its goods are `supplier_return` movements. */
+export interface SupplierCredit {
+  id: string;
+  shop_id: string;
+  user_id: string;
+  supplier_id: string;
+  purchase_id: string | null;
+  credit_ref: string | null;
+  reason: SupplierCreditReason;
+  amount: number;
+  settled_as: CreditSettlement;
   note: string | null;
   business_date: string;
   created_at: string;
@@ -556,7 +620,9 @@ export type OutboxKind =
   /** A delivery: the purchase, its restock lines and any money paid with it, in one. */
   | "purchase"
   /** Money paid to a supplier against their balance, after the delivery. */
-  | "supplier_payment";
+  | "supplier_payment"
+  /** A supplier credit note, with any goods that went back, in one. */
+  | "supplier_credit";
 
 /**
  * Outbox kinds that represent money. Discarding one of these means a sale or a
@@ -570,6 +636,7 @@ export const MONEY_KINDS: OutboxKind[] = [
   "refund",
   "purchase",
   "supplier_payment",
+  "supplier_credit",
 ];
 
 /**

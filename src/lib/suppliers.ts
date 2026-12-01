@@ -3,15 +3,20 @@
 import { db } from "./db";
 import { businessDate, todayInNairobi } from "./format";
 import type { Period } from "./reports";
-import { requireSession, round2, saveBatch, uuid } from "./store";
+import { stockOfProduct } from "./batches";
+import { pendingDeltas, requireSession, round2, saveBatch, uuid } from "./store";
 import { kick, outboxEntry } from "./sync";
-import type {
-  ExpenseSource,
-  Product,
-  Purchase,
-  StockMovement,
-  Supplier,
-  SupplierPayment,
+import {
+  SUPPLIER_CREDIT_REASONS,
+  type CreditSettlement,
+  type ExpenseSource,
+  type Product,
+  type Purchase,
+  type StockMovement,
+  type Supplier,
+  type SupplierCredit,
+  type SupplierCreditReason,
+  type SupplierPayment,
 } from "./types";
 
 /**
@@ -299,6 +304,187 @@ export async function recordSupplierPayment(args: {
 }
 
 // ---------------------------------------------------------------------------
+// Credit notes and returns
+// ---------------------------------------------------------------------------
+
+export interface CreditLineInput {
+  product_id: string;
+  /** How many go back, in the product's own unit. Positive. */
+  quantity: number;
+  /** What the supplier credits for this line, in total. */
+  value: number;
+  /** Required for a product that tracks batches: which batch goes back. */
+  batch_id?: string | null;
+}
+
+/**
+ * What each product on a delivery can still be sent back against it:
+ * delivered, less everything already returned on credits naming it.
+ */
+export async function returnableOn(purchaseId: string): Promise<Map<string, number>> {
+  const [delivered, credits] = await Promise.all([
+    db.stock_movements.where("purchase_id").equals(purchaseId).toArray(),
+    db.supplier_credits.where("purchase_id").equals(purchaseId).toArray(),
+  ]);
+  const left = new Map<string, number>();
+  for (const m of delivered) left.set(m.product_id, (left.get(m.product_id) ?? 0) + m.delta);
+  if (credits.length) {
+    const back = await db.stock_movements
+      .where("supplier_credit_id")
+      .anyOf(credits.map((c) => c.id))
+      .toArray();
+    for (const m of back) left.set(m.product_id, (left.get(m.product_id) ?? 0) + m.delta);
+  }
+  return left;
+}
+
+export async function recordSupplierCredit(args: {
+  supplier_id: string;
+  purchase_id?: string | null;
+  credit_ref?: string | null;
+  reason: SupplierCreditReason;
+  /** What the credit note says. Can differ from the goods' value — a handling fee. */
+  amount: number;
+  settled_as: CreditSettlement;
+  note?: string | null;
+  business_date?: string;
+  lines: CreditLineInput[];
+}): Promise<SupplierCredit> {
+  const session = await requireOwner();
+  if (!(await db.suppliers.get(args.supplier_id))) throw new Error("That supplier no longer exists");
+
+  const reason = SUPPLIER_CREDIT_REASONS.find((r) => r.key === args.reason);
+  if (!reason) throw new Error("Choose why the supplier is crediting you");
+  if (reason.goods === "required" && args.lines.length === 0) {
+    throw new Error("Add the items going back");
+  }
+  if (reason.goods === "none" && args.lines.length > 0) {
+    throw new Error("An overcharge credit does not send goods back");
+  }
+  const amount = round2(args.amount);
+  if (!(amount > 0)) throw new Error("Enter the amount on the credit note");
+
+  if (args.purchase_id) {
+    const purchase = await db.purchases.get(args.purchase_id);
+    if (!purchase || purchase.supplier_id !== args.supplier_id) {
+      throw new Error("That delivery is not from this supplier");
+    }
+  }
+
+  // The same rule as the till: nothing leaves that the shop does not have.
+  const deltas = await pendingDeltas();
+  const returnable = args.purchase_id ? await returnableOn(args.purchase_id) : null;
+  const seen = new Map<string, number>();
+  for (const l of args.lines) {
+    const p = await db.products.get(l.product_id);
+    if (!p) throw new Error("One of those products no longer exists");
+    if (p.track_stock === false) throw new Error(`${p.name} is not counted, so it cannot be sent back`);
+    if (!(l.quantity > 0)) throw new Error(`Enter how many ${p.name} go back`);
+    if (!(l.value >= 0)) throw new Error(`Enter what ${p.name} is credited at`);
+    const total = (seen.get(p.id) ?? 0) + l.quantity;
+    seen.set(p.id, total);
+
+    const onShelf = p.quantity + (deltas.get(p.id) ?? 0);
+    if (total > onShelf + 1e-6) {
+      throw new Error(`Only ${onShelf} ${p.unit} of ${p.name} on the shelf to send back`);
+    }
+    if (returnable && total > (returnable.get(p.id) ?? 0) + 1e-6) {
+      const left = Math.max(0, returnable.get(p.id) ?? 0);
+      throw new Error(`That delivery brought ${left} ${p.unit} of ${p.name} still returnable`);
+    }
+    if (p.track_batches) {
+      if (!l.batch_id) throw new Error(`Choose which batch of ${p.name} goes back`);
+      const batch = (await stockOfProduct(p.id)).find((b) => b.batch.id === l.batch_id);
+      if (!batch) throw new Error(`That batch is not one of ${p.name}'s`);
+      if (l.quantity > batch.quantity + 1e-6) {
+        throw new Error(`Batch ${batch.batch.batch_no} has only ${batch.quantity} left`);
+      }
+    }
+  }
+
+  const date = args.business_date || businessDate();
+  const createdAt = timestampFor(date);
+  const creditRef = args.credit_ref?.trim() || null;
+
+  const credit: SupplierCredit = {
+    id: uuid(),
+    shop_id: session.shop_id,
+    user_id: session.user_id,
+    supplier_id: args.supplier_id,
+    purchase_id: args.purchase_id ?? null,
+    credit_ref: creditRef,
+    reason: args.reason,
+    amount,
+    settled_as: args.settled_as,
+    note: args.note?.trim() || null,
+    business_date: date,
+    created_at: createdAt,
+    synced_at: null,
+  };
+
+  const movements: StockMovement[] = args.lines.map((l) => ({
+    id: uuid(),
+    shop_id: session.shop_id,
+    product_id: l.product_id,
+    user_id: session.user_id,
+    delta: -l.quantity,
+    reason: "supplier_return",
+    buying_price: round2(l.value / l.quantity),
+    total_cost: round2(l.value),
+    sale_id: null,
+    batch_id: l.batch_id ?? null,
+    supplier_credit_id: credit.id,
+    note: null,
+    note_ref: creditRef,
+    created_at: createdAt,
+    synced_at: null,
+  }));
+
+  await db.transaction("rw", [db.supplier_credits, db.stock_movements, db.outbox], async () => {
+    await db.supplier_credits.add(credit);
+    if (movements.length) await db.stock_movements.bulkAdd(movements);
+    await db.outbox.add(
+      outboxEntry("supplier_credit", credit.id, {
+        credit: {
+          id: credit.id,
+          supplier_id: credit.supplier_id,
+          purchase_id: credit.purchase_id,
+          credit_ref: credit.credit_ref,
+          reason: credit.reason,
+          amount: credit.amount,
+          settled_as: credit.settled_as,
+          note: credit.note,
+          business_date: credit.business_date,
+          created_at: credit.created_at,
+        },
+        lines: movements.map((m) => ({
+          id: m.id,
+          product_id: m.product_id,
+          delta: m.delta,
+          buying_price: m.buying_price,
+          total_cost: m.total_cost,
+          batch_id: m.batch_id,
+        })),
+      }),
+    );
+  });
+
+  kick();
+  return credit;
+}
+
+/** The goods that went back on a credit note, with product names. */
+export async function creditLines(creditId: string): Promise<PurchaseLine[]> {
+  const movements = await db.stock_movements.where("supplier_credit_id").equals(creditId).toArray();
+  const products = await db.products.bulkGet(movements.map((m) => m.product_id));
+  return movements.map((m, i) => ({
+    movement: m,
+    name: products[i]?.name ?? "A removed product",
+    unit: products[i]?.unit ?? "",
+  }));
+}
+
+// ---------------------------------------------------------------------------
 // Balances and ledgers
 // ---------------------------------------------------------------------------
 
@@ -306,6 +492,8 @@ export interface SupplierBalance {
   supplier: Supplier;
   bought: number;
   paid: number;
+  /** Credit notes taken off the account. Money refunds are not counted here. */
+  credited: number;
   /** What the shop still owes. Negative means the shop has paid ahead. */
   balance: number;
   purchaseCount: number;
@@ -328,12 +516,18 @@ function balanceFor(
   supplier: Supplier,
   purchases: Purchase[],
   payments: SupplierPayment[],
+  credits: SupplierCredit[] = [],
 ): SupplierBalance {
   const bought = round2(purchases.reduce((t, p) => t + p.total, 0));
   const paid = round2(payments.reduce((t, p) => t + p.amount, 0));
+  // Only credits taken OFF THE ACCOUNT reduce the balance. A supplier who
+  // handed money back paid the shop; they did not reduce what it owes.
+  const credited = round2(
+    credits.filter((c) => c.settled_as === "account").reduce((t, c) => t + c.amount, 0),
+  );
 
-  // FIFO: payments clear the oldest deliveries first.
-  let credit = paid;
+  // FIFO: payments and credits clear the oldest deliveries first.
+  let credit = round2(paid + credited);
   const unpaid: SupplierBalance["unpaid"] = [];
   for (const p of [...purchases].sort(byDate)) {
     if (credit + 0.001 >= p.total) {
@@ -352,7 +546,8 @@ function balanceFor(
     supplier,
     bought,
     paid,
-    balance: round2(bought - paid),
+    credited,
+    balance: round2(bought - paid - credited),
     purchaseCount: purchases.length,
     lastPurchase: lastOf(purchases),
     lastPayment: lastOf(payments),
@@ -363,10 +558,11 @@ function balanceFor(
 
 /** Every supplier with what is owed, largest balance first. */
 export async function supplierBalances(): Promise<SupplierBalance[]> {
-  const [suppliers, purchases, payments] = await Promise.all([
+  const [suppliers, purchases, payments, credits] = await Promise.all([
     db.suppliers.toArray(),
     db.purchases.toArray(),
     db.supplier_payments.toArray(),
+    db.supplier_credits.toArray(),
   ]);
   return suppliers
     .map((s) =>
@@ -374,21 +570,28 @@ export async function supplierBalances(): Promise<SupplierBalance[]> {
         s,
         purchases.filter((p) => p.supplier_id === s.id),
         payments.filter((p) => p.supplier_id === s.id),
+        credits.filter((c) => c.supplier_id === s.id),
       ),
     )
     .sort((a, b) => b.balance - a.balance || a.supplier.name.localeCompare(b.supplier.name));
 }
 
 export interface LedgerRow {
-  kind: "purchase" | "payment";
+  kind: "purchase" | "payment" | "credit";
   id: string;
   date: string;
   created_at: string;
   amount: number;
   /** The running balance AFTER this row. */
   balance: number;
+  /**
+   * Whether this row moved the balance. A credit settled in MONEY did not —
+   * the supplier paid the shop — but it belongs in the account all the same.
+   */
+  affectsBalance: boolean;
   purchase?: Purchase;
   payment?: SupplierPayment;
+  credit?: SupplierCredit;
 }
 
 /** One supplier's account, oldest first, with a running balance on every row. */
@@ -397,9 +600,10 @@ export async function supplierLedger(
 ): Promise<{ summary: SupplierBalance; rows: LedgerRow[] } | null> {
   const supplier = await db.suppliers.get(supplierId);
   if (!supplier) return null;
-  const [purchases, payments] = await Promise.all([
+  const [purchases, payments, credits] = await Promise.all([
     db.purchases.where("supplier_id").equals(supplierId).toArray(),
     db.supplier_payments.where("supplier_id").equals(supplierId).toArray(),
+    db.supplier_credits.where("supplier_id").equals(supplierId).toArray(),
   ]);
 
   const rows: LedgerRow[] = [
@@ -410,6 +614,7 @@ export async function supplierLedger(
       created_at: p.created_at,
       amount: p.total,
       balance: 0,
+      affectsBalance: true,
       purchase: p,
     })),
     ...payments.map((p) => ({
@@ -419,7 +624,18 @@ export async function supplierLedger(
       created_at: p.created_at,
       amount: p.amount,
       balance: 0,
+      affectsBalance: true,
       payment: p,
+    })),
+    ...credits.map((c) => ({
+      kind: "credit" as const,
+      id: c.id,
+      date: c.business_date,
+      created_at: c.created_at,
+      amount: c.amount,
+      balance: 0,
+      affectsBalance: c.settled_as === "account",
+      credit: c,
     })),
   ].sort(
     (a, b) =>
@@ -432,11 +648,13 @@ export async function supplierLedger(
 
   let running = 0;
   for (const r of rows) {
-    running = round2(running + (r.kind === "purchase" ? r.amount : -r.amount));
+    if (r.affectsBalance) {
+      running = round2(running + (r.kind === "purchase" ? r.amount : -r.amount));
+    }
     r.balance = running;
   }
 
-  return { summary: balanceFor(supplier, purchases, payments), rows };
+  return { summary: balanceFor(supplier, purchases, payments, credits), rows };
 }
 
 export interface PurchaseLine {
@@ -477,13 +695,23 @@ export interface PurchasesReport {
   paymentsBySource: Record<ExpenseSource, number>;
   bySupplier: Array<{ key: string; name: string; count: number; total: number; paid: number }>;
   byProduct: Array<{ product_id: string; name: string; unit: string; quantity: number; cost: number }>;
+  /** Credit notes dated in the period, newest first. */
+  credits: Array<{ credit: SupplierCredit; supplierName: string; lineCount: number }>;
+  creditsTotal: number;
+  /** The part of those credits taken off supplier balances. */
+  creditsOnAccount: number;
+  /** The part handed back as money, by where it went. */
+  refundsBySource: Record<ExpenseSource, number>;
+  /** Purchases less every credit note: what stock actually cost the shop. */
+  net: number;
 }
 
 export async function purchasesReport(period: Period): Promise<PurchasesReport> {
-  const [purchases, payments, suppliers] = await Promise.all([
+  const [purchases, payments, suppliers, credits] = await Promise.all([
     db.purchases.where("business_date").anyOf(period.dates).toArray(),
     db.supplier_payments.where("business_date").anyOf(period.dates).toArray(),
     db.suppliers.toArray(),
+    db.supplier_credits.where("business_date").anyOf(period.dates).toArray(),
   ]);
   const nameOf = (id: string | null) =>
     id ? (suppliers.find((s) => s.id === id)?.name ?? "Unknown supplier") : "Cash purchase";
@@ -544,7 +772,31 @@ export async function purchasesReport(period: Period): Promise<PurchasesReport> 
   const paymentsBySource: Record<ExpenseSource, number> = { till_cash: 0, mpesa: 0, other: 0 };
   for (const p of payments) paymentsBySource[p.paid_from] = round2(paymentsBySource[p.paid_from] + p.amount);
 
+  const creditMoves = credits.length
+    ? await db.stock_movements.where("supplier_credit_id").anyOf(credits.map((c) => c.id)).toArray()
+    : [];
+  const refundsBySource: Record<ExpenseSource, number> = { till_cash: 0, mpesa: 0, other: 0 };
+  for (const c of credits) {
+    if (c.settled_as !== "account") {
+      refundsBySource[c.settled_as] = round2(refundsBySource[c.settled_as] + c.amount);
+    }
+  }
+  const creditsTotal = round2(credits.reduce((t, c) => t + c.amount, 0));
+
   return {
+    credits: credits
+      .map((c) => ({
+        credit: c,
+        supplierName: nameOf(c.supplier_id),
+        lineCount: creditMoves.filter((m) => m.supplier_credit_id === c.id).length,
+      }))
+      .sort((a, b) => byDate(b.credit, a.credit)),
+    creditsTotal,
+    creditsOnAccount: round2(
+      credits.filter((c) => c.settled_as === "account").reduce((t, c) => t + c.amount, 0),
+    ),
+    refundsBySource,
+    net: round2(total - creditsTotal),
     purchases: rows,
     total,
     paidAtDelivery,

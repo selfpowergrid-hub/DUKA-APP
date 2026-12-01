@@ -4,12 +4,18 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
-import { purchaseLines, recordSupplierPayment, saveSupplier, supplierLedger } from "@/lib/suppliers";
+import {
+  creditLines,
+  purchaseLines,
+  recordSupplierPayment,
+  saveSupplier,
+  supplierLedger,
+} from "@/lib/suppliers";
 import { useRequireOwner } from "@/components/require-owner";
 import { PaidFromPicker } from "@/components/paid-from-picker";
 import { Button, Field, Input, Money, Notice } from "@/components/ui";
 import { formatDay, money, qty, todayInNairobi } from "@/lib/format";
-import { EXPENSE_SOURCES, type ExpenseSource } from "@/lib/types";
+import { EXPENSE_SOURCES, SUPPLIER_CREDIT_REASONS, type ExpenseSource } from "@/lib/types";
 
 /**
  * One supplier's account: what the shop owes, every delivery and payment that
@@ -143,16 +149,24 @@ function SupplierScreen() {
         <div className="rounded-2xl border border-line bg-surface p-4 shadow-sm">
           <p className="text-sm text-muted">Paid, all time</p>
           <p className="tabular text-xl font-bold">{money(summary.paid)}</p>
+          {summary.credited > 0 && (
+            <p className="text-xs text-muted">+ {money(summary.credited)} in credit notes</p>
+          )}
         </div>
       </div>
 
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="grid gap-2 sm:grid-cols-3">
         <Button onClick={() => { setPaying((v) => !v); setEditing(false); setDone(null); }}>
           {paying ? "Cancel payment" : "Record a payment"}
         </Button>
         <Link href={`/purchases/new?supplier=${s.id}`} className="block">
           <Button variant="neutral" className="w-full">
             Record a purchase
+          </Button>
+        </Link>
+        <Link href={`/suppliers/credit?supplier=${s.id}`} className="block">
+          <Button variant="neutral" className="w-full">
+            Return goods / credit note
           </Button>
         </Link>
       </div>
@@ -212,7 +226,9 @@ function SupplierScreen() {
 
       <div className="rounded-2xl border border-line bg-surface p-4 shadow-sm">
         <h2 className="text-lg font-bold">Account</h2>
-        <p className="mb-2 text-sm text-muted">Every delivery and payment, newest first, with the balance after each.</p>
+        <p className="mb-2 text-sm text-muted">
+          Every delivery, payment and credit note, newest first, with the balance after each.
+        </p>
         {rows.length === 0 ? (
           <p className="py-4 text-muted">Nothing recorded with this supplier yet.</p>
         ) : (
@@ -221,7 +237,7 @@ function SupplierScreen() {
               <li key={r.id}>
                 <button
                   type="button"
-                  disabled={r.kind !== "purchase"}
+                  disabled={r.kind === "payment"}
                   onClick={() => setOpen(open === r.id ? null : r.id)}
                   className="flex min-h-14 w-full items-center justify-between gap-3 py-3 text-left disabled:cursor-default"
                 >
@@ -229,24 +245,37 @@ function SupplierScreen() {
                     <span className="block font-semibold">
                       {r.kind === "purchase"
                         ? `Delivery${r.purchase?.invoice_ref ? ` · ${r.purchase.invoice_ref}` : ""}`
-                        : `Payment · ${EXPENSE_SOURCES.find((x) => x.key === r.payment?.paid_from)?.label ?? ""}`}
+                        : r.kind === "payment"
+                          ? `Payment · ${EXPENSE_SOURCES.find((x) => x.key === r.payment?.paid_from)?.label ?? ""}`
+                          : `Credit · ${SUPPLIER_CREDIT_REASONS.find((x) => x.key === r.credit?.reason)?.label ?? ""}${
+                              r.credit?.credit_ref ? ` · ${r.credit.credit_ref}` : ""
+                            }`}
                     </span>
                     <span className="block text-sm text-muted">
                       {formatDay(r.date)}
                       {r.payment?.purchase_id && " · with the delivery"}
                       {r.payment?.note && ` · ${r.payment.note}`}
-                      {r.kind === "purchase" && (open === r.id ? " · hide items" : " · show items")}
+                      {r.credit && r.credit.settled_as !== "account" &&
+                        ` · refunded ${r.credit.settled_as === "till_cash" ? "into the till" : r.credit.settled_as === "mpesa" ? "to M-Pesa" : "to own pocket / bank"}`}
+                      {r.kind !== "payment" && (open === r.id ? " · hide items" : " · show items")}
                     </span>
                   </span>
                   <span className="shrink-0 text-right">
-                    <span className={`tabular block font-bold ${r.kind === "payment" ? "text-cash-dark" : ""}`}>
-                      {r.kind === "payment" ? "−" : "+"}
+                    <span
+                      className={`tabular block font-bold ${
+                        r.kind === "purchase" ? "" : r.affectsBalance ? "text-cash-dark" : "text-muted"
+                      }`}
+                    >
+                      {r.kind === "purchase" ? "+" : r.affectsBalance ? "−" : ""}
                       {money(r.amount)}
                     </span>
-                    <span className="tabular block text-xs text-muted">owes {money(r.balance)}</span>
+                    <span className="tabular block text-xs text-muted">
+                      {r.affectsBalance ? `owes ${money(r.balance)}` : "balance unchanged"}
+                    </span>
                   </span>
                 </button>
                 {open === r.id && r.kind === "purchase" && <Lines purchaseId={r.id} />}
+                {open === r.id && r.kind === "credit" && <CreditItems creditId={r.id} />}
               </li>
             ))}
           </ul>
@@ -291,6 +320,32 @@ function SupplierScreen() {
         </form>
       )}
     </div>
+  );
+}
+
+/** The goods that went back on a credit note — or a plain note when none did. */
+function CreditItems({ creditId }: { creditId: string }) {
+  const lines = useLiveQuery(() => creditLines(creditId), [creditId]);
+  if (!lines) return <p className="pb-3 text-sm text-muted">Loading…</p>;
+  if (lines.length === 0) {
+    return <p className="mb-3 rounded-xl bg-panel px-3 py-2 text-sm text-muted">No goods went back on this credit.</p>;
+  }
+  return (
+    <ul className="mb-3 flex flex-col divide-y divide-line rounded-xl bg-panel px-3">
+      {lines.map((l) => (
+        <li key={l.movement.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+          <span className="min-w-0 truncate">
+            {l.name}
+            <span className="text-muted">
+              {" "}
+              · {qty(-l.movement.delta)} {l.unit} back
+              {l.movement.buying_price != null && ` @ ${money(l.movement.buying_price)}`}
+            </span>
+          </span>
+          <Money value={l.movement.total_cost ?? 0} className="shrink-0 font-semibold" />
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -250,8 +250,48 @@ const SUPPLIER_PAYMENTS = [
   synced_at: now,
 }));
 
+// One credit note with a carton going back, so the account, the report and
+// Closing render their credit rows rather than empty states.
+const CREDIT_ID = "00000000-0000-4000-8000-00000000f401";
+const SUPPLIER_CREDITS = [
+  {
+    id: CREDIT_ID,
+    shop_id: SESSION.shop_id,
+    user_id: SESSION.user_id,
+    supplier_id: SUPPLIERS[0].id,
+    purchase_id: PURCHASE_ID,
+    credit_ref: "CN-118",
+    reason: "damaged",
+    amount: 250,
+    settled_as: "account",
+    note: null,
+    business_date: purchaseDay,
+    created_at: now,
+    synced_at: now,
+  },
+];
+const CREDIT_MOVES = [
+  {
+    id: "00000000-0000-4000-8000-00000000f501",
+    shop_id: SESSION.shop_id,
+    product_id: PRODUCTS[11].id,
+    user_id: SESSION.user_id,
+    delta: -1,
+    reason: "supplier_return",
+    buying_price: 250,
+    total_cost: 250,
+    sale_id: null,
+    batch_id: null,
+    supplier_credit_id: CREDIT_ID,
+    note: null,
+    note_ref: "CN-118",
+    created_at: now,
+    synced_at: now,
+  },
+];
+
 async function seed(page, data) {
-  return page.evaluate(async ({ session, products, sales, items, staff, counts, customers, debts, reminders, images, suppliers, purchases, moves, payments }) => {
+  return page.evaluate(async ({ session, products, sales, items, staff, counts, customers, debts, reminders, images, suppliers, purchases, moves, payments, credits }) => {
     const open = () =>
       new Promise((res, rej) => {
         const r = indexedDB.open("duka-lite");
@@ -281,6 +321,7 @@ async function seed(page, data) {
     await put("purchases", purchases);
     await put("stock_movements", moves);
     await put("supplier_payments", payments);
+    await put("supplier_credits", credits);
     db.close();
     return true;
   }, data);
@@ -317,8 +358,9 @@ for (const vp of VIEWPORTS) {
     images: PRODUCT_IMAGES,
     suppliers: SUPPLIERS,
     purchases: PURCHASES,
-    moves: PURCHASE_MOVES,
+    moves: [...PURCHASE_MOVES, ...CREDIT_MOVES],
     payments: SUPPLIER_PAYMENTS,
+    credits: SUPPLIER_CREDITS,
   });
 
   for (const route of [
@@ -345,6 +387,7 @@ for (const vp of VIEWPORTS) {
     "/suppliers",
     `/suppliers/view?id=${SUPPLIERS[0].id}`,
     `/purchases/new?supplier=${SUPPLIERS[0].id}`,
+    `/suppliers/credit?supplier=${SUPPLIERS[0].id}&purchase=${PURCHASE_ID}`,
     "/reports/purchases",
     "/reports/suppliers",
     "/settings",

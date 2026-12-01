@@ -22,6 +22,7 @@ import type {
   Staff,
   StockMovement,
   Supplier,
+  SupplierCredit,
   SupplierPayment,
   Unit,
 } from "./types";
@@ -51,6 +52,7 @@ export class DukaDB extends Dexie {
   suppliers!: EntityTable<Supplier, "id">;
   purchases!: EntityTable<Purchase, "id">;
   supplier_payments!: EntityTable<SupplierPayment, "id">;
+  supplier_credits!: EntityTable<SupplierCredit, "id">;
   discarded!: EntityTable<DiscardedEntry, "id">;
   outbox!: EntityTable<OutboxEntry, "seq">;
   meta!: EntityTable<{ key: string; value: unknown }, "key">;
@@ -158,6 +160,14 @@ export class DukaDB extends Dexie {
       supplier_payments: "id, business_date, supplier_id, purchase_id, created_at",
       stock_movements: "id, product_id, sale_id, created_at, synced_at, reason, purchase_id",
     });
+
+    // v13 — supplier credit notes. Movements gain a supplier_credit_id index
+    // so the goods that went back on a credit are one indexed read.
+    this.version(13).stores({
+      supplier_credits: "id, business_date, supplier_id, purchase_id, created_at",
+      stock_movements:
+        "id, product_id, sale_id, created_at, synced_at, reason, purchase_id, supplier_credit_id",
+    });
   }
 }
 
@@ -211,6 +221,7 @@ export async function clearLocalData(): Promise<void> {
       db.suppliers,
       db.purchases,
       db.supplier_payments,
+      db.supplier_credits,
       db.discarded,
       db.outbox,
       db.meta,
@@ -237,6 +248,7 @@ export async function clearLocalData(): Promise<void> {
         db.suppliers.clear(),
         db.purchases.clear(),
         db.supplier_payments.clear(),
+        db.supplier_credits.clear(),
         db.discarded.clear(),
         db.outbox.clear(),
         db.meta.clear(),

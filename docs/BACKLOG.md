@@ -142,10 +142,13 @@ carry `paid_from` and Closing allows for them.
 
 - **Purchase orders** (ordering goods not yet delivered). A duka buys from the van or the
   wholesaler's counter; an order that is not stock and not money has nowhere honest to sit yet.
-- **Credit notes / returns to a supplier.** Real, and the next thing likely to be asked for. It
-  needs a decision on whether returned stock leaves at the delivery's cost or the current average.
-- **Editing a saved purchase.** Its stock has already moved; correcting it is an adjustment, and
-  the money side needs the credit note above.
+- ~~**Credit notes / returns to a supplier.**~~ **Built** (migrations `0017a`/`0017b`). The open
+  decision was settled this way: returned stock leaves at the **current average**, which weighted
+  average leaves untouched; the credit's amount is whatever the supplier's note says (prefilled
+  from the delivery's price). A credit settled in money leaves the balance alone and changes the
+  drawer instead.
+- **Editing a saved purchase or credit note.** Its stock has already moved; a wrong count is
+  corrected with an adjustment, and a wrong amount with a further credit note.
 - **Bank as a payment source** beyond "own pocket or bank", at the owner's request.
 
 ---

@@ -91,6 +91,9 @@ function StockLedger() {
                     {l.lost > 0 && (
                       <span className="block text-danger">{qty(l.lost)} lost</span>
                     )}
+                    {l.returned > 0 && (
+                      <span className="block text-muted">{qty(l.returned)} returned to supplier</span>
+                    )}
                   </span>
                 </button>
               </li>

@@ -14,6 +14,7 @@ import { applyDeltas, dayTotals, pendingDeltas, saveProduct } from "../src/lib/s
 import {
   purchasesReport,
   recordPurchase,
+  recordSupplierCredit,
   recordSupplierPayment,
   saveSupplier,
   supplierBalances,
@@ -171,6 +172,116 @@ async function main() {
     "an attendant cannot pay a supplier",
     await throws(() => recordSupplierPayment({ supplier_id: bidco.id, amount: 10, paid_from: "till_cash" })),
   );
+
+  // --- credit notes and returns -----------------------------------------------------
+  await metaSet(META_KEYS.session, OWNER);
+  const shelfBefore = await stockOf(unga.id); // 14
+  const owedBefore = (await supplierBalances()).find((b) => b.supplier.id === bidco.id)!.balance; // 1000
+
+  const expired = await recordSupplierCredit({
+    supplier_id: bidco.id,
+    purchase_id: purchase.id,
+    credit_ref: "CN-1",
+    reason: "expired",
+    amount: 360,
+    settled_as: "account",
+    lines: [{ product_id: unga.id, quantity: 2, value: 360 }],
+  });
+  expect("returned goods leave the shelf at once, offline (14 - 2)", (await stockOf(unga.id)) === shelfBefore - 2, `${await stockOf(unga.id)}`);
+  const creditEntry = await db.outbox.where("entity_id").equals(expired.id).first();
+  const creditPayload = creditEntry?.payload as { lines: Array<{ delta: number }> } | undefined;
+  expect("a credit note is ONE outbox entry carrying its goods", creditEntry?.kind === "supplier_credit" && creditPayload?.lines[0].delta === -2);
+  const owedAfter = (await supplierBalances()).find((b) => b.supplier.id === bidco.id)!;
+  expect("a credit on account takes 360 off what is owed (1,000 - 360)", owedAfter.balance === owedBefore - 360, `${owedAfter.balance}`);
+  expect("and is reported as credited, not as paid", owedAfter.credited === 360 && owedAfter.paid === 800);
+
+  expect(
+    "you cannot send back more than that delivery brought in (10, 2 already gone)",
+    await throws(() =>
+      recordSupplierCredit({
+        supplier_id: bidco.id, purchase_id: purchase.id, reason: "damaged", amount: 1, settled_as: "account",
+        lines: [{ product_id: unga.id, quantity: 9, value: 1 }],
+      }),
+    ),
+  );
+  expect(
+    "you cannot send back more than is on the shelf",
+    await throws(() =>
+      recordSupplierCredit({
+        supplier_id: bidco.id, reason: "damaged", amount: 1, settled_as: "account",
+        lines: [{ product_id: unga.id, quantity: 500, value: 1 }],
+      }),
+    ),
+  );
+  expect(
+    "a return of damaged goods needs the goods",
+    await throws(() =>
+      recordSupplierCredit({ supplier_id: bidco.id, reason: "damaged", amount: 100, settled_as: "account", lines: [] }),
+    ),
+  );
+  expect(
+    "an overcharge credit does not send goods back",
+    await throws(() =>
+      recordSupplierCredit({
+        supplier_id: bidco.id, reason: "overcharged", amount: 100, settled_as: "account",
+        lines: [{ product_id: unga.id, quantity: 1, value: 100 }],
+      }),
+    ),
+  );
+  expect(
+    "a batch-tracked product says which batch goes back",
+    await throws(() =>
+      recordSupplierCredit({
+        supplier_id: bidco.id, reason: "expired", amount: 40, settled_as: "account",
+        lines: [{ product_id: panadol.id, quantity: 1, value: 40 }],
+      }),
+    ),
+  );
+  const panadolBatch = (await db.product_batches.where("product_id").equals(panadol.id).first())!;
+  await recordSupplierCredit({
+    supplier_id: bidco.id, reason: "expired", amount: 80, settled_as: "account",
+    lines: [{ product_id: panadol.id, quantity: 2, value: 80, batch_id: panadolBatch.id }],
+  });
+  expect("…and that batch's stock goes down", (await stockOf(panadol.id)) === 18, `${await stockOf(panadol.id)}`);
+
+  // A supplier who refunds in CASH paid the shop: balance untouched, drawer heavier.
+  const balanceBeforeRefund = (await supplierBalances()).find((b) => b.supplier.id === bidco.id)!.balance;
+  const cashBefore = (await dayTotals(today)).expectedCash;
+  await recordSupplierCredit({
+    supplier_id: bidco.id, reason: "overcharged", amount: 150, settled_as: "till_cash", lines: [],
+  });
+  expect(
+    "a cash refund from a supplier leaves the balance alone",
+    (await supplierBalances()).find((b) => b.supplier.id === bidco.id)!.balance === balanceBeforeRefund,
+  );
+  const afterRefund = await dayTotals(today);
+  expect("…and makes tonight's expected cash 150 higher", afterRefund.expectedCash === cashBefore + 150, `${cashBefore} -> ${afterRefund.expectedCash}`);
+  expect("…and Closing lists it", afterRefund.supplierRefunds.length === 1 && afterRefund.refundedBySuppliersCash === 150);
+
+  const ledgerAfter = await supplierLedger(bidco.id);
+  const refundRow = ledgerAfter?.rows.find((r) => r.kind === "credit" && r.credit?.settled_as === "till_cash");
+  expect("the account shows the refund without moving the balance", !!refundRow && refundRow.affectsBalance === false);
+
+  const withCredits = await purchasesReport(buildPeriod("week", today));
+  expect("the purchases report counts every credit (360 + 80 + 150)", withCredits.creditsTotal === 590, `${withCredits.creditsTotal}`);
+  expect("…splits what went on account from money back", withCredits.creditsOnAccount === 440 && withCredits.refundsBySource.till_cash === 150);
+  expect("…and shows net purchases (2,600 - 590)", withCredits.net === 2010, `${withCredits.net}`);
+
+  // The stock ledger must still balance: a return is neither a sale nor a loss.
+  const { productLines } = await import("../src/lib/report-detail");
+  const lineUnga = (await productLines(buildPeriod("week", today))).find((l) => l.product_id === unga.id)!;
+  expect("the stock ledger shows 2 returned to the supplier", lineUnga.returned === 2, `${lineUnga.returned}`);
+  expect("…does not count them as lost", lineUnga.lost === 0);
+  expect("…and still balances", Math.abs(lineUnga.discrepancy) < 0.001, `${lineUnga.discrepancy}`);
+
+  await metaSet(META_KEYS.session, { ...OWNER, role: "attendant" });
+  expect(
+    "an attendant cannot record a supplier credit",
+    await throws(() =>
+      recordSupplierCredit({ supplier_id: bidco.id, reason: "overcharged", amount: 10, settled_as: "account", lines: [] }),
+    ),
+  );
+  await metaSet(META_KEYS.session, OWNER);
 
   // --- deployed before the migration --------------------------------------------
   // A purchase sent to a database without 0016 must step aside (parked, still

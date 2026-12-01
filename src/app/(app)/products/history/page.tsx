@@ -37,6 +37,8 @@ const REASON_TONE: Record<MovementReason, string> = {
   // Stock coming back reads like a restock, because that is what it is to the
   // shelf — the money side of a refund is Closing's job, not this screen's.
   return: "text-cash-dark",
+  // Not a loss: the supplier credits it. Muted rather than alarming.
+  supplier_return: "text-muted",
 };
 
 function StockHistory() {

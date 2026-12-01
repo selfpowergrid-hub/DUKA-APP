@@ -165,6 +165,12 @@ function seed() {
 // ---------------------------------------------------------------------------
 
 let requests = 0;
+/** Uploads the fake server accepted, in order: function name + the entity id. */
+const rpcCalls: Array<{ fn: string; id: string }> = [];
+/** Simulated radio: when true every request fails like a dropped connection. */
+let offline = false;
+/** Simulated 3G: every request waits this long. */
+let latencyMs = 0;
 
 function parseFilter(raw: string): (v: unknown) => boolean {
   const dot = raw.indexOf(".");
@@ -203,8 +209,18 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
 
+  if (offline) throw new TypeError("Failed to fetch");
+  if (latencyMs) await new Promise((r) => setTimeout(r, latencyMs));
+
   if (url.pathname.startsWith("/auth/v1/health")) {
     return new Response(null, { status: 200, headers: { date: new Date().toUTCString() } });
+  }
+  if (url.pathname.startsWith("/rest/v1/rpc/") && method === "POST") {
+    // An upload. Accepted and recorded; the payload's id identifies it.
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    const first = Object.values(body)[0] as { id?: string } | undefined;
+    rpcCalls.push({ fn: url.pathname.slice("/rest/v1/rpc/".length), id: String(first?.id ?? "") });
+    return new Response("null", { status: 200, headers: { "content-type": "application/json" } });
   }
   if (!url.pathname.startsWith("/rest/v1/")) {
     return new Response(JSON.stringify({ message: "not found" }), { status: 404 });

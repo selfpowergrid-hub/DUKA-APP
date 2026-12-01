@@ -63,6 +63,11 @@ export default function ManagePage() {
           hint="Prices, photos, categories, units"
           stat={stats ? `${stats.products} active` : undefined}
         />
+        <Tile
+          href="/suppliers"
+          title="Return goods / credit note"
+          hint="Pick the supplier, then Return goods"
+        />
         <Tile href="/products/restock" title="Quick restock" hint="One product in, no supplier needed" />
         <Tile href="/products/adjust" title="Adjust stock" hint="Recounts, damage, loss" />
         <Tile href="/products/batches" title="Batches & expiry" hint="Find a batch, see what expires" />

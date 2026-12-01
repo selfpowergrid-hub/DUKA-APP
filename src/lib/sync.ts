@@ -49,6 +49,8 @@ let status: SyncStatus = {
 const listeners = new Set<Listener>();
 let started = false;
 let running = false;
+/** A flush was asked for while one was running; run again when it ends. */
+let rerun = false;
 let timer: ReturnType<typeof setInterval> | null = null;
 
 export function getStatus(): SyncStatus {
@@ -159,6 +161,11 @@ export function describeEntry(entry: OutboxEntry): string {
     }
     case "supplier_payment":
       return `Supplier payment of KES ${Math.round(Number(p.amount ?? 0)).toLocaleString("en-KE")}`;
+    case "supplier_credit": {
+      const c = p.credit as { amount?: number; credit_ref?: string | null } | undefined;
+      return `Supplier credit of KES ${Math.round(Number(c?.amount ?? 0)).toLocaleString("en-KE")}` +
+        (c?.credit_ref ? ` (${c.credit_ref})` : "");
+    }
   }
 }
 
@@ -363,6 +370,16 @@ async function pushEntry(entry: OutboxEntry): Promise<void> {
     }
     case "supplier_payment": {
       const { error } = await sb.rpc("sync_supplier_payment", { p_payment: payload });
+      if (error) throw new Error(error.message);
+      return;
+    }
+    case "supplier_credit": {
+      // The credit note and the goods that went back, in one transaction.
+      const body = payload as { credit: unknown; lines: unknown };
+      const { error } = await sb.rpc("sync_supplier_credit", {
+        p_credit: body.credit,
+        p_lines: body.lines ?? [],
+      });
       if (error) throw new Error(error.message);
       return;
     }
@@ -692,6 +709,7 @@ async function pullRecentActivity(session: Session) {
     suppliers,
     purchases,
     supplierPayments,
+    supplierCredits,
   ] =
     await Promise.all([
     // Every one of these goes through selectAll: a bare query is silently cut
@@ -746,6 +764,7 @@ async function pullRecentActivity(session: Session) {
     selectAll((q) => q.from("suppliers").select("*").eq("shop_id", session.shop_id)),
     selectAll((q) => q.from("purchases").select("*").eq("shop_id", session.shop_id)),
     selectAll((q) => q.from("supplier_payments").select("*").eq("shop_id", session.shop_id)),
+    selectAll((q) => q.from("supplier_credits").select("*").eq("shop_id", session.shop_id)),
   ]);
   if (sales.error) throw new Error(sales.error.message);
   if (counts.error) throw new Error(counts.error.message);
@@ -790,6 +809,17 @@ async function pullRecentActivity(session: Session) {
     await db.supplier_payments.bulkPut(
       (supplierPayments.data as Array<Record<string, unknown>>).filter(
         (r) => !pendingIds.has(r.id as string),
+      ) as never,
+    );
+  }
+  // Optional too: a database without 0017b yet still syncs everything else.
+  if (!supplierCredits.error && supplierCredits.data.length) {
+    const pending = new Set(
+      (await db.outbox.where("kind").equals("supplier_credit").toArray()).map((e) => e.entity_id),
+    );
+    await db.supplier_credits.bulkPut(
+      (supplierCredits.data as Array<Record<string, unknown>>).filter(
+        (r) => !pending.has(r.id as string),
       ) as never,
     );
   }
@@ -847,7 +877,7 @@ async function pullRecentActivity(session: Session) {
       (
         await db.outbox
           .where("kind")
-          .anyOf("movement", "sale", "new_product", "purchase")
+          .anyOf("movement", "sale", "new_product", "purchase", "supplier_credit")
           .toArray()
       ).flatMap(
         (e) => {
@@ -856,7 +886,7 @@ async function pullRecentActivity(session: Session) {
           if (e.kind === "sale") {
             return ((p.movements ?? []) as Array<{ id: string }>).map((m) => m.id);
           }
-          if (e.kind === "purchase") {
+          if (e.kind === "purchase" || e.kind === "supplier_credit") {
             return ((p.lines ?? []) as Array<{ id: string }>).map((l) => l.id);
           }
           const opening = p.opening as { id: string } | null | undefined;
@@ -972,8 +1002,29 @@ async function measureClockSkew() {
 // The loop
 // ---------------------------------------------------------------------------
 
+/**
+ * Make every waiting entry due NOW — except parked ones, which failed for a
+ * reason the network cannot fix and keep their slow retry.
+ *
+ * Backoff exists to stop hammering a dead connection. Once there is evidence
+ * the connection is back (the browser says online, the app returns to the
+ * screen, or something just synced), sitting out the rest of a five-minute
+ * backoff is just a save that did not happen when it could have.
+ */
+export async function retryNow(): Promise<number> {
+  const now = Date.now();
+  return db.outbox
+    .filter((e) => e.attempts < MAX_ATTEMPTS && e.next_attempt_at > now)
+    .modify({ next_attempt_at: now });
+}
+
 export async function flush(): Promise<void> {
-  if (running) return;
+  // A save while a cycle is running must not wait for the 30-second poll:
+  // note it, and run again the moment this cycle ends.
+  if (running) {
+    rerun = true;
+    return;
+  }
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     emit({ online: false });
     await refreshCounts();
@@ -1064,6 +1115,12 @@ export async function flush(): Promise<void> {
       );
     }
 
+    // Something just reached the server, so the network is up. Anything still
+    // sitting out a backoff from an earlier failure goes now, not in minutes.
+    if (doneSeqs.length && !hardFailure && (await retryNow()) > 0) {
+      rerun = true;
+    }
+
     if (!hardFailure) {
       const lastPull = (await metaGet<number>(META_KEYS.lastPullAt)) ?? 0;
       if (Date.now() - lastPull > 20_000 || doneSeqs.length > 0) {
@@ -1084,6 +1141,10 @@ export async function flush(): Promise<void> {
     running = false;
     emit({ syncing: false });
     await refreshCounts();
+    if (rerun) {
+      rerun = false;
+      void flush();
+    }
   }
 }
 
@@ -1099,9 +1160,9 @@ function collectProductIds(entry: OutboxEntry, into: Set<string>) {
   } else if (entry.kind === "new_product") {
     const product = p.product as { id: string } | undefined;
     if (product) into.add(product.id);
-  } else if (entry.kind === "purchase") {
-    // A delivery moves stock, so its products must be re-read in the same
-    // transaction that clears the outbox — or they would count twice.
+  } else if (entry.kind === "purchase" || entry.kind === "supplier_credit") {
+    // A delivery or a return moves stock, so its products must be re-read in
+    // the same transaction that clears the outbox — or they would count twice.
     const lines = (p.lines ?? []) as Array<{ product_id: string }>;
     lines.forEach((l) => into.add(l.product_id));
   }
@@ -1122,13 +1183,15 @@ export function start(): void {
   if (started || typeof window === "undefined") return;
   started = true;
 
+  // Back online, or back on screen: whatever is waiting goes immediately,
+  // backoff or not.
   window.addEventListener("online", () => {
     emit({ online: true });
-    kick();
+    void retryNow().then(kick);
   });
   window.addEventListener("offline", () => emit({ online: false }));
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") kick();
+    if (document.visibilityState === "visible") void retryNow().then(kick);
   });
 
   timer = setInterval(() => kick(), POLL_MS);

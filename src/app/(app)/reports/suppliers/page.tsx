@@ -94,12 +94,13 @@ export default function SupplierBalancesReport() {
         </div>
       ) : (
         <div className="print-plain overflow-x-auto rounded-2xl border border-line bg-surface shadow-sm">
-          <table className="w-full min-w-[40rem] text-sm">
+          <table className="w-full min-w-[46rem] text-sm">
             <thead>
               <tr className="border-b border-line text-left text-muted">
                 <th className="p-3 font-semibold">Supplier</th>
                 <th className="p-3 text-right font-semibold">Bought</th>
                 <th className="p-3 text-right font-semibold">Paid</th>
+                <th className="p-3 text-right font-semibold">Credited</th>
                 {BUCKETS.map((b) => (
                   <th key={b.key} className="p-3 text-right font-semibold">
                     {b.label}
@@ -121,6 +122,9 @@ export default function SupplierBalancesReport() {
                   </td>
                   <td className="tabular p-3 text-right">{money(r.bought)}</td>
                   <td className="tabular p-3 text-right">{money(r.paid)}</td>
+                  <td className={`tabular p-3 text-right ${r.credited > 0 ? "" : "text-muted"}`}>
+                    {r.credited > 0 ? money(r.credited) : "—"}
+                  </td>
                   {BUCKETS.map((b) => (
                     <td
                       key={b.key}
@@ -146,6 +150,7 @@ export default function SupplierBalancesReport() {
                 <td className="p-3">Total</td>
                 <td className="tabular p-3 text-right">{money(rows.reduce((t, r) => t + r.bought, 0))}</td>
                 <td className="tabular p-3 text-right">{money(rows.reduce((t, r) => t + r.paid, 0))}</td>
+                <td className="tabular p-3 text-right">{money(rows.reduce((t, r) => t + r.credited, 0))}</td>
                 {totals.map((t, i) => (
                   <td key={BUCKETS[i].key} className="tabular p-3 text-right">
                     {money(t)}

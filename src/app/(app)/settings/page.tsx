@@ -42,6 +42,7 @@ const KIND_LABELS: Record<OutboxKind, string> = {
   supplier: "A supplier",
   purchase: "A purchase from a supplier",
   supplier_payment: "A payment to a supplier",
+  supplier_credit: "A supplier credit note or return",
 };
 
 export default function SettingsPage() {

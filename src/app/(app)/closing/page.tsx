@@ -117,6 +117,15 @@ export default function ClosingPage() {
         lines.push(`  from M-Pesa ${money(totals!.suppliersFromMpesa)}`);
       }
     }
+    if (totals!.refundedBySuppliersCash > 0 || totals!.refundedBySuppliersMpesa > 0) {
+      lines.push("", "Refunded by suppliers:");
+      if (totals!.refundedBySuppliersCash > 0) {
+        lines.push(`  into till   ${money(totals!.refundedBySuppliersCash)}`);
+      }
+      if (totals!.refundedBySuppliersMpesa > 0) {
+        lines.push(`  to M-Pesa   ${money(totals!.refundedBySuppliersMpesa)}`);
+      }
+    }
     if (totals!.repaidCash > 0 || totals!.repaidMpesa > 0) {
       lines.push(
         "",
@@ -393,6 +402,40 @@ export default function ClosingPage() {
         </div>
       )}
 
+      {/* Money a supplier handed BACK on a credit note. Without it the drawer
+          reads over, which is as unexplained as reading short. */}
+      {totals.supplierRefunds.length > 0 && (
+        <div className="print-plain rounded-2xl border border-line bg-surface shadow-sm p-4">
+          <h2 className="text-lg font-bold">Refunded by suppliers today</h2>
+          <p className="mb-2 text-sm text-muted">
+            Credit notes paid back in money. Expected cash below already includes money into the till.
+          </p>
+          <dl className="flex flex-col gap-1">
+            {totals.refundedBySuppliersCash > 0 && (
+              <Row label="Into the till" value={<Money value={totals.refundedBySuppliersCash} />} />
+            )}
+            {totals.refundedBySuppliersMpesa > 0 && (
+              <Row label="To shop M-Pesa" value={<Money value={totals.refundedBySuppliersMpesa} />} />
+            )}
+          </dl>
+          <ul className="mt-2 flex flex-col divide-y divide-line border-t border-line">
+            {totals.supplierRefunds.map((c) => (
+              <li key={c.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                <span className="min-w-0 truncate">
+                  {supplierNames?.get(c.supplier_id) ?? "A supplier"}
+                  <span className="text-muted">
+                    {" "}
+                    · {c.settled_as === "till_cash" ? "till" : c.settled_as === "mpesa" ? "M-Pesa" : "own pocket / bank"}
+                    {c.credit_ref ? ` · ${c.credit_ref}` : ""}
+                  </span>
+                </span>
+                <span className="tabular shrink-0">{money(c.amount)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* The day's sales. Owner-only refunding, enforced by RLS as well as by
           this button not being rendered. */}
       {daySales && daySales.length > 0 && (
@@ -477,6 +520,8 @@ export default function ClosingPage() {
             ` ${money(totals.spentFromTill)} was paid out of the till for expenses, so expected is lower by that too.`}
           {totals.suppliersFromTill > 0 &&
             ` ${money(totals.suppliersFromTill)} was paid to suppliers from the till, so expected is lower by that as well.`}
+          {totals.refundedBySuppliersCash > 0 &&
+            ` A supplier refunded ${money(totals.refundedBySuppliersCash)} into the till, so expected is higher by that.`}
         </p>
 
         <Input

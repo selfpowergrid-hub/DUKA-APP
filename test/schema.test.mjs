@@ -37,6 +37,8 @@ const MIGRATIONS = [
   "0014_dispensing_records.sql",
   "0015_staff_management.sql",
   "0016_suppliers_and_purchases.sql",
+  "0017a_supplier_return_enum.sql",
+  "0017b_supplier_credit_notes.sql",
 ];
 
 const db = new PGlite();
@@ -2439,6 +2441,127 @@ await db.exec("reset role;");
     JSON.stringify(otherView),
   );
   expect("a recorded purchase cannot be deleted", deleteRefused);
+}
+
+// =========================================================================
+// 0017 — supplier credit notes and returns
+// =========================================================================
+{
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+  const SUP = "5a991e00-0000-4000-8000-000000000001";
+  const PUR = "90c4a5e0-0000-4000-8000-000000000001";
+  const oil = (await q("select id from public.products where name='Elianto 1L' and shop_id=$1", [shop])).rows[0].id;
+  const product = async () =>
+    (await q("select quantity, buying_price from public.products where id=$1", [oil])).rows[0];
+  const balance = async () =>
+    Number(
+      (
+        await q(
+          `select coalesce((select sum(total) from public.purchases where supplier_id=$1),0)
+                - coalesce((select sum(amount) from public.supplier_payments where supplier_id=$1),0)
+                - coalesce((select sum(amount) from public.supplier_credits where supplier_id=$1 and settled_as='account'),0) b`,
+          [SUP],
+        )
+      ).rows[0].b,
+    );
+  const call = async (uid, credit, lines) => {
+    await db.exec("set role authenticated;");
+    try {
+      return await as(uid, () =>
+        q("select public.sync_supplier_credit($1::jsonb, $2::jsonb)", [JSON.stringify(credit), JSON.stringify(lines)]),
+      );
+    } finally {
+      await db.exec("reset role;");
+    }
+  };
+  const refused = async (uid, credit, lines) => {
+    try {
+      await call(uid, credit, lines);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const credit = (n, extra = {}) => ({
+    id: `c4ed1700-0000-4000-8000-00000000000${n}`,
+    supplier_id: SUP,
+    purchase_id: PUR,
+    credit_ref: `CN-${n}`,
+    reason: "expired",
+    amount: 240,
+    settled_as: "account",
+    business_date: today,
+    created_at: now,
+    ...extra,
+  });
+  const line = (n, delta = -2) => [
+    { id: `c4ed1700-0000-4000-8000-0000000001${String(n).padStart(2, "0")}`, product_id: oil, delta, buying_price: 120, total_cost: 240 },
+  ];
+
+  const before = await product();
+  const owedBefore = await balance();
+  for (let i = 0; i < 3; i++) await call(owner, credit(1), line(1));
+  const after = await product();
+  const counts = (
+    await q(
+      `select (select count(*) from public.supplier_credits where id=$1) c,
+              (select count(*) from public.stock_movements where supplier_credit_id=$1) m,
+              (select reason from public.stock_movements where supplier_credit_id=$1 limit 1) r`,
+      [credit(1).id],
+    )
+  ).rows[0];
+  expect("a credit note lands once however often it is replayed", Number(counts.c) === 1 && Number(counts.m) === 1, JSON.stringify(counts));
+  expect("its goods leave the shelf exactly once", Number(after.quantity) === Number(before.quantity) - 2, `${before.quantity} -> ${after.quantity}`);
+  expect("the line is a supplier_return", counts.r === "supplier_return");
+  expect("returning stock leaves the average cost untouched", Number(after.buying_price) === Number(before.buying_price));
+  expect("a credit on account takes 240 off what the shop owes", (await balance()) === owedBefore - 240, `${owedBefore} -> ${await balance()}`);
+
+  await call(owner, credit(2, { settled_as: "till_cash", amount: 100, purchase_id: null }), line(2, -1));
+  expect("a cash refund from the supplier leaves the balance alone", (await balance()) === owedBefore - 240);
+
+  expect("an overcharge credit cannot move stock", await refused(owner, credit(3, { reason: "overcharged" }), line(3)));
+  let overchargeOk = true;
+  try {
+    await call(owner, credit(4, { reason: "overcharged", amount: 50 }), []);
+  } catch {
+    overchargeOk = false;
+  }
+  expect("an overcharge credit with no goods is accepted", overchargeOk);
+  expect("a return of expired goods needs the goods", await refused(owner, credit(5), []));
+  expect("stock cannot come IN on a supplier return", await refused(owner, credit(6), line(6, 3)));
+
+  const SUP2 = "5a991e00-0000-4000-8000-000000000009";
+  await db.exec("set role authenticated;");
+  await as(owner, () =>
+    q("select public.sync_supplier($1::jsonb)", [
+      JSON.stringify({ id: SUP2, name: "Another Supplier", created_at: now, updated_at: now }),
+    ]),
+  );
+  await db.exec("reset role;");
+  expect(
+    "a credit cannot name another supplier's delivery",
+    await refused(owner, credit(7, { supplier_id: SUP2 }), line(7)),
+  );
+  expect("an attendant cannot record a supplier credit", await refused(att, credit(8), line(8)));
+  expect("another shop cannot credit this shop's supplier", await refused(other, credit(9), line(9)));
+
+  let looseReturn = false;
+  try {
+    await q(
+      `insert into public.stock_movements (id, shop_id, product_id, user_id, delta, reason, created_at)
+       values (gen_random_uuid(), $1, $2, $3, -1, 'supplier_return', now())`,
+      [shop, oil, owner],
+    );
+  } catch {
+    looseReturn = true;
+  }
+  expect("a supplier return cannot exist without its credit note", looseReturn);
+
+  await db.exec("set role authenticated;");
+  const otherSees = (await as(other, () => q("select count(*) c from public.supplier_credits"))).rows[0];
+  await db.exec("reset role;");
+  expect("another shop sees none of this shop's credit notes", Number(otherSees.c) === 0);
 }
 
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);

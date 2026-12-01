@@ -180,6 +180,22 @@ with checks as (
      and exists (select 1 from pg_proc p
                    join pg_namespace n on n.oid = p.pronamespace
                   where n.nspname='public' and p.proname='sync_purchase')
+
+  union all
+  select '0017a_supplier_return_enum', 'movement reason: supplier_return',
+         exists (select 1 from pg_enum e
+                   join pg_type t on t.oid = e.enumtypid
+                  where t.typname = 'movement_reason' and e.enumlabel = 'supplier_return')
+
+  union all
+  select '0017b_supplier_credit_notes', 'supplier credit notes and returns',
+         to_regclass('public.supplier_credits') is not null
+     and exists (select 1 from information_schema.columns
+                  where table_schema='public' and table_name='stock_movements'
+                    and column_name='supplier_credit_id')
+     and exists (select 1 from pg_proc p
+                   join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='sync_supplier_credit')
 )
 
 select

@@ -64,6 +64,13 @@ export interface ProductLine {
   sold: number;
   /** Left the shop without being sold — damage, loss, recounts down. */
   lost: number;
+  /**
+   * Sent back to a supplier against a credit note. Its own figure, because it
+   * is neither a sale nor a loss: the supplier paid for it by crediting the
+   * shop, and folding it into `lost` would make an honest return look like
+   * shrink — the exact thing the shrink figures exist to catch.
+   */
+  returned: number;
   /** On the shelf when the period ended. */
   remaining: number;
   revenue: number;
@@ -145,6 +152,7 @@ export async function productLines(period: Period): Promise<ProductLine[]> {
     const soldQty = -sumWhere((r) => r === "sale");
     // Recounts can go either way; a downward one is a loss like any other.
     const lost = -sumWhere((r) => r === "damage" || r === "loss" || r === "adjustment");
+    const returned = -sumWhere((r) => r === "supplier_return");
 
     const money = soldByProduct.get(p.id);
     const cost = money && !money.unknown ? money.cost : null;
@@ -159,13 +167,14 @@ export async function productLines(period: Period): Promise<ProductLine[]> {
       received,
       sold: round3(soldQty),
       lost: round3(lost),
+      returned: round3(returned),
       remaining,
       revenue,
       cost,
       profit,
       marginPct: profit == null || revenue <= 0 ? null : round2((profit / revenue) * 100),
       remainingValue: round2(Math.max(0, remaining) * p.buying_price),
-      discrepancy: round3(opening + received - soldQty - lost - remaining),
+      discrepancy: round3(opening + received - soldQty - lost - returned - remaining),
     };
   });
 
