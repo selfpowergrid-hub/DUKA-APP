@@ -257,6 +257,35 @@ creates an invite for `jane@example.com`, and **anyone** who signs up with that 
 joins the shop as an attendant. Dropping the trigger restores confirmation and breaks the
 one-step owner signup and cashier provisioning, so it is a decision, not a fix.
 
+## Security headers and secrets
+
+The app has no server of its own — every page is static, and every protected action is checked by
+the database (above). So the browser-side protections are set once, in `next.config.ts`, on every
+response:
+
+- **Content Security Policy.** Scripts, styles, fonts and workers only from this site; network
+  calls only to this site and the one Supabase project named in `NEXT_PUBLIC_SUPABASE_URL`;
+  images also from `data:`/`blob:` (product photos). The page cannot be framed, and `<object>`,
+  `<base>` and off-site form posts are refused. It is the *without nonces* form from Next's CSP
+  guide: a nonce needs every page rendered per request, which would break the offline page cache
+  the whole app stands on. Inline scripts therefore stay allowed, but an injected script still
+  cannot load code from anywhere else or send anything anywhere else.
+- **HSTS** for two years (no `preload` — that list is very slow to leave), **nosniff**,
+  **X-Frame-Options: DENY**, a strict **Referrer-Policy**, a **Permissions-Policy** allowing only
+  the camera (product photos), and **COOP**.
+
+If the app ever needs another origin — a font host, an analytics script, a second API — it must
+be added to the policy in `next.config.ts`, or the browser will quietly refuse it. The responsive
+check (`npm run test:responsive` against `next start`) fails on any console error, which is where
+a blocked resource shows up, so run it after changing the policy.
+
+**Secrets.** The whole Git history was scanned with [Gitleaks](https://github.com/gitleaks/gitleaks)
+on 2026-12-01: 38 commits, two findings, both the public anon key (`role=anon`), which Next ships
+to every browser anyway. They are recorded in `.gitleaksignore`, so a future scan
+(`gitleaks git .`) comes back clean and anything it *does* report is new — treat that as a leak:
+rotate the key in Supabase, then remove it. The `service_role` key has never been in this
+repository and must never be.
+
 ## Verifying it works
 
 ```bash

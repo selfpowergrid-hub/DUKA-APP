@@ -1,0 +1,5 @@
+# Reviewed 2026-12-01: both are the Supabase PUBLIC anon key (role=anon), which
+# Next.js ships to every browser anyway. Not secrets. Anything else gitleaks
+# reports is new and must be treated as a leak: rotate it, then remove it.
+8856d649db1708c1548f86959982b735a23c7822:.env.example:jwt:22
+f51a57a99632c31cfaf6273c9f5e40d510aded66:duka-lite/.env.local:jwt:12
