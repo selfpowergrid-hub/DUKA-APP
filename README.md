@@ -34,7 +34,8 @@ Create a project at [supabase.com](https://supabase.com), then in **SQL Editor**
 15. `supabase/migrations/0012_batches_and_expiry.sql` — batches, expiry dates, FEFO dispensing
 16. `supabase/migrations/0013_expenses.sql` — running costs, and the drawer effect
 17. `supabase/migrations/0014_dispensing_records.sql` — the prescription-only register
-10. `supabase/seed.sql` — 20 realistic duka products with opening stock
+18. `supabase/migrations/0015_staff_management.sql` — staff roster, revoke/remove, email auto-confirm
+19. `supabase/seed.sql` — 20 realistic duka products with opening stock
 
 **0003a/0003b, 0007a/0007b and 0009a/0009b must each be run as two separate statements**, not pasted
 together: a new enum value cannot be used in the transaction that adds it, and the `b` file's
@@ -244,6 +245,14 @@ worth recording:
 **One operational note before real clients sign up.** The setup instructions above suggest turning
 *Confirm email* off for testing. Turn it back **on** before anyone real uses this, or a person can
 sign up with an email that is not theirs.
+
+**Since `0015`, that toggle no longer protects you.** The migration installs a `BEFORE INSERT`
+trigger on `auth.users` (`auto_confirm_user`) that stamps `email_confirmed_at` on every sign-up,
+whatever the dashboard says. That is what makes signup land straight on `/sell` and lets an owner
+hand a cashier a password, but it means no address is ever proven. The sharp case: an owner
+creates an invite for `jane@example.com`, and **anyone** who signs up with that address first
+joins the shop as an attendant. Dropping the trigger restores confirmation and breaks the
+one-step owner signup and cashier provisioning, so it is a decision, not a fix.
 
 ## Verifying it works
 
@@ -940,6 +949,15 @@ out mid-shift: the till keeps working and sync resumes when a real session retur
 
 Signing out erases the local copy, so it is **blocked while sales are still waiting to sync**.
 
+### Pulling more than 1,000 rows
+
+Supabase returns at most 1,000 rows per request and drops the rest **silently**. Every pull goes
+through `selectAll` in `lib/sync.ts`, which pages by `id` until a short page comes back. Before
+that, a shop past 1,000 sales in the 62-day window lost its *newest* sales on every device but the
+one that rang them up — and since Reports is owner-only and read from IndexedDB, the owner's
+"today" and "last 7 days" read KES 0. `npm run test:pull` runs the real sync engine against a fake
+PostgREST with the same cap. A new pull must use `selectAll`, not a bare `.select()`.
+
 ### Clock skew
 
 Offline sales are timestamped by the phone. A phone with a wrong date files sales on the wrong
@@ -965,16 +983,29 @@ Enforced in the database, not the UI:
 
 ## Staff accounts
 
-The owner signs up at `/signup`, which creates the shop. Attendants are invited by email from
-**Settings**; when that person signs up with the same address they join the shop automatically
-as an attendant. Owners manage products; attendants sell and count cash.
+The owner signs up at `/signup`, which creates the shop and signs them straight in — no
+confirmation email (see the `0015` note under *Many shops, one database*). Owners manage
+products; attendants sell and count cash.
+
+**Settings → staff** (`components/staff-management.tsx`, migration `0015`) lists active staff
+and pending invites (`get_shop_staff`). The owner adds a cashier by email, name and a password
+of at least six characters: `createStaffMember` registers the invite with `create_attendant`, then
+signs the cashier up through `ephemeralSupabase()` — a non-persisting client with its own
+`storageKey` — so the owner's own session is untouched. The cashier can sign in on their phone
+immediately. Invites can be revoked (`revoke_invite`) and attendants removed (`remove_attendant`).
+
+**Known gap:** `remove_attendant` deletes the `users` row, but every ledger table references
+`users(id) on delete restrict`. It therefore only succeeds for an attendant who has never
+recorded a sale, movement, count, debt entry, refund, expense or dispensing record — which is
+every attendant worth removing. Removal needs to become a soft deactivation, in keeping with
+the rest of the schema.
 
 ---
 
 ## Deliberately not built
 
 Suppliers or purchase orders · barcode scanning · multi-branch · discounts or promotions ·
-returns or refunds · VAT or eTIMS · M-Pesa Daraja / STK Push · receipt printers · charts and
+VAT or eTIMS · M-Pesa Daraja / STK Push · receipt printers · charts and
 dashboards · dark mode · multi-currency · CSV import/export · SMS gateway.
 
 **Built since, on an explicit decision to expand scope:** credit sales, customers, and the debt
@@ -982,9 +1013,10 @@ lifecycle. The brief excluded them; the owner asked for them; `BACKLOG.md` recor
 so it stays a decision rather than drift. Loyalty is still out — the customer record exists
 because debt needs somewhere to hang, and for no other reason.
 
-Two of the remaining exclusions will feel necessary in use:
+Refunds were built too (see *Refunds*); the note below is kept as the reasoning that led there.
+Two exclusions were expected to feel necessary in use:
 
-- **Returns/refunds.** The biggest gap, and the one most likely to bite. An attendant will
+- **Returns/refunds — since built.** The biggest gap, and the one most likely to bite. An attendant will
   mis-key a sale. Today that sale stands for ever: it still counts toward expected cash, so the
   drawer reads short by exactly the mistake — and a shortfall the owner cannot explain is
   indistinguishable from theft, which is the one thing this app exists to tell apart. An

@@ -1,6 +1,7 @@
 "use client";
 
 import { db, META_KEYS, metaGet, metaSet } from "./db";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase, isSupabaseConfigured } from "./supabase";
 import { MONEY_KINDS } from "./types";
 import type { DiscardedEntry, OutboxEntry, Product, Session } from "./types";
@@ -426,16 +427,66 @@ export function describeSyncError(message: string): string {
 // Pull
 // ---------------------------------------------------------------------------
 
+/**
+ * Rows per request. Must not exceed the project's API `max_rows` (Supabase
+ * default: 1000) — a page the server trims below this size would look like
+ * the last page and end the read early.
+ */
+const PAGE_SIZE = 1000;
+
+/** The slice of a PostgREST query builder that paging needs. */
+type Pageable = {
+  gt(column: string, value: string): Pageable;
+  order(column: string, options?: { ascending?: boolean }): Pageable;
+  limit(count: number): PromiseLike<{
+    data: unknown[] | null;
+    error: { message: string } | null;
+  }>;
+};
+
+/**
+ * Every row a query matches, not the first 1,000.
+ *
+ * Supabase caps each response at `max_rows` and says nothing about it — no
+ * error, no warning, just fewer rows. Every pull here used to be one bare
+ * request, and Postgres returns an append-only table oldest first, so once a
+ * shop passed 1,000 sales in the history window the NEWEST sales were the ones
+ * silently dropped. Reports read only IndexedDB, so on the owner's phone today
+ * and this week showed nothing at all while the server held every sale.
+ *
+ * Pages by keyset on `id` (every pulled table has a uuid primary key) rather
+ * than offset: a row inserted mid-read cannot shift a later page and make a
+ * row skip. A table that fits in one page costs exactly one request.
+ *
+ * Returns the same `{ data, error }` shape as a plain query so call sites read
+ * the same either way.
+ */
+export async function selectAll<T = Record<string, unknown>>(
+  build: (sb: SupabaseClient) => unknown,
+): Promise<{ data: T[]; error: { message: string } | null }> {
+  const sb = supabase();
+  const rows: T[] = [];
+  let after: string | null = null;
+  for (;;) {
+    let query = build(sb) as Pageable;
+    if (after != null) query = query.gt("id", after);
+    const { data, error } = await query.order("id", { ascending: true }).limit(PAGE_SIZE);
+    if (error) return { data: rows, error };
+    const page = (data ?? []) as T[];
+    rows.push(...page);
+    if (page.length < PAGE_SIZE) return { data: rows, error: null };
+    after = String((page[page.length - 1] as { id: unknown }).id);
+  }
+}
+
 /** Network only — the caller decides when to commit, so it can do so atomically. */
 async function fetchProducts(session: Session, ids?: string[]): Promise<Product[]> {
-  const sb = supabase();
-  let query = sb.from("products").select("*").eq("shop_id", session.shop_id);
-  if (ids && ids.length) {
-    query = query.in("id", ids);
-  }
-  const { data, error } = await query;
+  const { data, error } = await selectAll<Product>((sb) => {
+    const query = sb.from("products").select("*").eq("shop_id", session.shop_id);
+    return ids && ids.length ? query.in("id", ids) : query;
+  });
   if (error) throw new Error(error.message);
-  return (data ?? []) as Product[];
+  return data;
 }
 
 async function pullProducts(session: Session, ids?: string[]) {
@@ -464,7 +515,7 @@ async function pullReferenceData(session: Session) {
     // The roster, so reports can put a name against a sale. An attendant only
     // sees themselves under RLS, which is correct — they get their own figures.
     sb.from("users").select("id, shop_id, role, full_name"),
-    sb.from("customers").select("*").eq("shop_id", session.shop_id),
+    selectAll((q) => q.from("customers").select("*").eq("shop_id", session.shop_id)),
     // `select("*")` rather than naming the column: a shop whose database has
     // not had the 0008 migration applied yet would get a 400 for an unknown
     // column, and no optional setting is worth a failed sync cycle.
@@ -472,7 +523,7 @@ async function pullReferenceData(session: Session) {
     // Batches ride with the catalogue rather than with activity: a batch is
     // part of what a product IS, and the till cannot dispense safely without
     // knowing what expires when.
-    sb.from("product_batches").select("*").eq("shop_id", session.shop_id),
+    selectAll((q) => q.from("product_batches").select("*").eq("shop_id", session.shop_id)),
   ]);
 
   // Seed the reminder wording ONLY when this device has none. The local copy
@@ -574,7 +625,6 @@ async function pullProductImages(session: Session) {
 const HISTORY_DAYS = 62;
 
 async function pullRecentActivity(session: Session) {
-  const sb = supabase();
   const since = new Date(Date.now() - HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10);
 
   // Movements are keyed by created_at, not business_date.
@@ -582,37 +632,51 @@ async function pullRecentActivity(session: Session) {
 
   const [sales, counts, movements, debts, reminders, refunds, expenses, dispensing] =
     await Promise.all([
-    sb.from("sales").select("*").eq("shop_id", session.shop_id).gte("business_date", since),
-    sb.from("cash_counts").select("*").eq("shop_id", session.shop_id).gte("business_date", since),
+    // Every one of these goes through selectAll: a bare query is silently cut
+    // at 1,000 rows, and the rows it loses are the newest ones.
+    selectAll((q) =>
+      q.from("sales").select("*").eq("shop_id", session.shop_id).gte("business_date", since),
+    ),
+    selectAll((q) =>
+      q.from("cash_counts").select("*").eq("shop_id", session.shop_id).gte("business_date", since),
+    ),
     // Movements used to be pushed and never pulled back, which made the shrink
     // report device-local: an attendant's damage and loss records were
     // invisible on the owner's phone, and a fresh device showed an empty
     // history despite months of real trade. Stock QUANTITIES were always
     // right, because those ride on `products` — only the explanation was
     // missing, which is what made it easy to miss.
-    sb
-      .from("stock_movements")
-      .select("*")
-      .eq("shop_id", session.shop_id)
-      .gte("created_at", sinceTs),
+    selectAll((q) =>
+      q
+        .from("stock_movements")
+        .select("*")
+        .eq("shop_id", session.shop_id)
+        .gte("created_at", sinceTs),
+    ),
     // The WHOLE debt ledger, not just the window: a balance is the sum of
     // every entry ever, so truncating it to 62 days would silently forgive
     // older debt. Debt volume is tiny next to sales — a shop with a hundred
     // debtors has a few hundred rows, not tens of thousands.
-    sb.from("debt_entries").select("*").eq("shop_id", session.shop_id),
+    selectAll((q) => q.from("debt_entries").select("*").eq("shop_id", session.shop_id)),
     // Reminders, like the ledger itself, are pulled in full rather than
     // windowed: "when did we last chase this person" is exactly the question
     // that matters most about an old debt.
-    sb.from("debt_reminders").select("*").eq("shop_id", session.shop_id),
+    selectAll((q) => q.from("debt_reminders").select("*").eq("shop_id", session.shop_id)),
     // Refunds are windowed with the rest of the activity: a refund older than
     // the history window belongs to a sale this device no longer holds.
-    sb.from("refunds").select("*").eq("shop_id", session.shop_id).gte("business_date", since),
-    sb.from("expenses").select("*").eq("shop_id", session.shop_id).gte("business_date", since),
-    sb
-      .from("dispensing_records")
-      .select("*")
-      .eq("shop_id", session.shop_id)
-      .gte("business_date", since),
+    selectAll((q) =>
+      q.from("refunds").select("*").eq("shop_id", session.shop_id).gte("business_date", since),
+    ),
+    selectAll((q) =>
+      q.from("expenses").select("*").eq("shop_id", session.shop_id).gte("business_date", since),
+    ),
+    selectAll((q) =>
+      q
+        .from("dispensing_records")
+        .select("*")
+        .eq("shop_id", session.shop_id)
+        .gte("business_date", since),
+    ),
   ]);
   if (sales.error) throw new Error(sales.error.message);
   if (counts.error) throw new Error(counts.error.message);
@@ -705,7 +769,10 @@ async function pullRecentActivity(session: Session) {
     const ids = saleRows.map((s) => s.id as string);
     for (let i = 0; i < ids.length; i += 200) {
       const chunk = ids.slice(i, i + 200);
-      const { data, error } = await sb.from("sale_items").select("*").in("sale_id", chunk);
+      // 200 sales can carry well over 1,000 lines, so even a chunk is paged.
+      const { data, error } = await selectAll((q) =>
+        q.from("sale_items").select("*").in("sale_id", chunk),
+      );
       if (error) throw new Error(error.message);
       if (data?.length) await db.sale_items.bulkPut(data as never);
     }
