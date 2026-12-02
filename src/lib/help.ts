@@ -432,12 +432,13 @@ export const HELP: HelpSection[] = [
         keywords: "attendant staff employee worker add user invite cashier confirm email",
       },
       {
-        q: "Changing my name, or the shop's name",
+        q: "Changing my name, phone number, or the shop's name",
         a: [
           "Settings → Your details. Change it, then Save — or Undo changes to put it back. It needs the internet.",
+          "Type the phone number any way — 0712 345 678 works — and it is saved in the international form, +254 and nine digits.",
           "Your name is on every sale and count you make. Only the owner can rename the shop; cashiers' phones show the new name the next time they sign in.",
         ],
-        keywords: "name rename shop profile my details account change spelling",
+        keywords: "name rename shop profile my details account change spelling phone number mobile +254",
       },
       {
         q: "Removing someone who no longer works here",

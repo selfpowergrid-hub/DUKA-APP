@@ -43,6 +43,7 @@ const MIGRATIONS = [
   "0019_confirm_staff_email.sql",
   "0020_activity_log.sql",
   "0021_column_permissions.sql",
+  "0022_user_phone.sql",
 ];
 
 const db = new PGlite();

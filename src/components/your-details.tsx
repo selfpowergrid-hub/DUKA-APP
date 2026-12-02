@@ -4,6 +4,8 @@ import { useState } from "react";
 import { updateMyDetails } from "@/lib/auth";
 import { useSession } from "./session-provider";
 import { Button, Field, Input, Notice, Spinner } from "./ui";
+import { PhoneInput } from "./phone-input";
+import { localPart } from "@/lib/phone";
 
 /**
  * Settings → Your details. Your name (it is on every sale, count and report
@@ -15,18 +17,22 @@ export function YourDetails() {
   const isOwner = session?.role === "owner";
   const savedName = session?.full_name ?? "";
   const savedShop = session?.shop_name ?? "";
+  const savedPhone = localPart(session?.phone);
 
   const [name, setName] = useState(savedName);
   const [shop, setShop] = useState(savedShop);
+  const [phone, setPhone] = useState(savedPhone);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  const changed = name.trim() !== savedName || (isOwner && shop.trim() !== savedShop);
+  const changed =
+    name.trim() !== savedName || phone !== savedPhone || (isOwner && shop.trim() !== savedShop);
 
   function undo() {
     setName(savedName);
     setShop(savedShop);
+    setPhone(savedPhone);
     setError(null);
     setSaved(false);
   }
@@ -37,10 +43,15 @@ export function YourDetails() {
     setError(null);
     setSaved(false);
     try {
-      const next = await updateMyDetails({ fullName: name, shopName: isOwner ? shop : undefined });
+      const next = await updateMyDetails({
+        fullName: name,
+        shopName: isOwner ? shop : undefined,
+        phone: phone ? `+254${phone}` : "",
+      });
       await refresh();
       setName(next.full_name ?? "");
       setShop(next.shop_name);
+      setPhone(localPart(next.phone));
       setSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save");
@@ -72,6 +83,18 @@ export function YourDetails() {
             autoComplete="name"
             maxLength={80}
             required
+          />
+        </Field>
+        <Field
+          label="Phone number"
+          hint={savedPhone ? "Saved as +254 and nine digits." : "Not added yet — add your mobile number."}
+        >
+          <PhoneInput
+            value={phone}
+            onChange={(v) => {
+              setPhone(v);
+              setSaved(false);
+            }}
           />
         </Field>
         <Field label="Email" hint="The address you sign in with. It cannot be changed here.">

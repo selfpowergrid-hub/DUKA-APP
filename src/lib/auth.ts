@@ -2,6 +2,7 @@
 
 import { clearLocalData, db, META_KEYS, metaGet, metaSet } from "./db";
 import { ephemeralSupabase, supabase } from "./supabase";
+import { KENYA_PHONE, toKenyaE164 } from "./phone";
 import { getStatus, isAuthLoss, kick, MAX_ATTEMPTS, pullAll, retryNow } from "./sync";
 import type { Session, StaffMember, UserRole } from "./types";
 
@@ -45,14 +46,20 @@ export async function signUpOwner(args: {
   password: string;
   shopName: string;
   fullName: string;
+  /** Already in the one accepted form, "+254" and nine digits. */
+  phone: string;
 }): Promise<Session> {
+  if (!KENYA_PHONE.test(args.phone)) {
+    throw new Error("Enter your phone number: +254 and the nine digits after it.");
+  }
   const sb = supabase();
   const emailClean = args.email.trim().toLowerCase();
   const { data, error } = await sb.auth.signUp({
     email: emailClean,
     password: args.password,
     options: {
-      data: { shop_name: args.shopName.trim(), full_name: args.fullName.trim() },
+      // The phone is copied onto the account by the database (0022).
+      data: { shop_name: args.shopName.trim(), full_name: args.fullName.trim(), phone: args.phone },
     },
   });
   if (error) throw new Error(friendlyAuthError(error.message));
@@ -113,6 +120,7 @@ async function loadProfile(userId: string, email: string): Promise<Session> {
     role: data.role as UserRole,
     full_name: (data.full_name as string | null) ?? null,
     email,
+    phone: (data.phone as string | null | undefined) ?? null,
   };
 }
 
@@ -135,7 +143,12 @@ async function loadProfile(userId: string, email: string): Promise<Session> {
  * device. The database allows a user exactly this one column of their own
  * row (0021); the shop name is owner-only by its policy.
  */
-export async function updateMyDetails(args: { fullName: string; shopName?: string }): Promise<Session> {
+export async function updateMyDetails(args: {
+  fullName: string;
+  shopName?: string;
+  /** Any way it was typed; stored as "+254" and nine digits. */
+  phone?: string;
+}): Promise<Session> {
   const session = await cachedSession();
   if (!session) throw new Error("Not signed in on this device.");
   if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -159,6 +172,35 @@ export async function updateMyDetails(args: { fullName: string; shopName?: strin
     }
   }
 
+  let phone = session.phone ?? null;
+  if (args.phone !== undefined) {
+    const typed = args.phone.trim();
+    if (!typed) {
+      if (phone) throw new Error("Enter your phone number — it cannot be left empty once set.");
+    } else {
+      const p = toKenyaE164(typed);
+      if (!p) throw new Error("Enter your phone number: +254 and the nine digits after it.");
+      if (p !== phone) {
+        const { data, error } = await sb
+          .from("users")
+          .update({ phone: p })
+          .eq("id", session.user_id)
+          .select("id");
+        if (error) {
+          throw new Error(
+            /phone/.test(error.message) && /column|schema/.test(error.message)
+              ? "The shop's database needs an update before a phone number can be saved (migration 0022)."
+              : friendlyAuthError(error.message),
+          );
+        }
+        if (!data || data.length === 0) {
+          throw new Error("The server did not accept the change. Sign in again and retry.");
+        }
+      }
+      phone = p;
+    }
+  }
+
   let shopName = session.shop_name;
   if (args.shopName !== undefined && session.role === "owner") {
     const s = args.shopName.trim().replace(/\s+/g, " ");
@@ -178,7 +220,7 @@ export async function updateMyDetails(args: { fullName: string; shopName?: strin
     shopName = s;
   }
 
-  const next: Session = { ...session, full_name: name, shop_name: shopName };
+  const next: Session = { ...session, full_name: name, shop_name: shopName, phone };
   await metaSet(META_KEYS.session, next);
   // So this phone's reports and "Selling today" show the new name at once.
   await db.staff.update(session.user_id, { full_name: name }).catch(() => {});

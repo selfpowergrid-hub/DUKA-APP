@@ -6,12 +6,16 @@ import { useRouter } from "next/navigation";
 import { signUpOwner, resendConfirmationEmail } from "@/lib/auth";
 import { useSession } from "@/components/session-provider";
 import { Button, Field, Input, Notice, PasswordInput, Spinner } from "@/components/ui";
+import { PhoneInput } from "@/components/phone-input";
+import { toKenyaE164 } from "@/lib/phone";
 
 export default function SignupPage() {
   const router = useRouter();
   const { refresh } = useSession();
   const [shopName, setShopName] = useState("");
   const [fullName, setFullName] = useState("");
+  /** The nine digits after +254. */
+  const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -28,10 +32,15 @@ export default function SignupPage() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError(null);
+    const fullPhone = toKenyaE164(`+254${phone}`);
+    if (!fullPhone) {
+      setError("Enter your phone number: the nine digits after +254, for example 712 345 678.");
+      return;
+    }
+    setBusy(true);
     try {
-      await signUpOwner({ email, password, shopName, fullName });
+      await signUpOwner({ email, password, shopName, fullName, phone: fullPhone });
       await refresh();
       router.replace("/sell");
     } catch (err) {
@@ -128,6 +137,9 @@ export default function SignupPage() {
         </Field>
         <Field label="Your name">
           <Input required value={fullName} onChange={(e) => setFullName(e.target.value)} />
+        </Field>
+        <Field label="Phone number" hint="Your mobile number. Type it any way — it is saved as +254 and nine digits.">
+          <PhoneInput required value={phone} onChange={setPhone} />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Email">

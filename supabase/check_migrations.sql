@@ -233,6 +233,14 @@ with checks as (
          exists (select 1 from pg_trigger
                   where tgname = 'users_guard' and tgrelid = 'public.users'::regclass)
      and not coalesce(has_column_privilege('authenticated', 'public.users', 'role', 'UPDATE'), false)
+
+  union all
+  select '0022_user_phone', 'phone number on every account (+254)',
+         exists (select 1 from information_schema.columns
+                  where table_schema='public' and table_name='users'
+                    and column_name='phone')
+     and exists (select 1 from pg_trigger
+                  where tgname = 'users_phone_from_signup' and tgrelid = 'public.users'::regclass)
 )
 
 select

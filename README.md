@@ -41,7 +41,9 @@ Create a project at [supabase.com](https://supabase.com), then in **SQL Editor**
 22. `supabase/migrations/0018_security_hardening.sql` — staff deactivation, sale checks, locked-down functions
 23. `supabase/migrations/0019_confirm_staff_email.sql` — invited staff confirm their email first. **Only once Supabase can email your staff** (custom SMTP) and *Confirm email* is on — see *Staff accounts*
 24. `supabase/migrations/0020_activity_log.sql` — the owner's activity log; repeated M-Pesa codes noted
-25. `supabase/seed.sql` — 20 realistic duka products with opening stock
+25. `supabase/migrations/0021_column_permissions.sql` — **security:** cashiers cannot change their own role; anon has no table access
+26. `supabase/migrations/0022_user_phone.sql` — a phone number on every account, as +254 and nine digits
+27. `supabase/seed.sql` — 20 realistic duka products with opening stock
 
 **0003a/0003b, 0007a/0007b, 0009a/0009b and 0017a/0017b must each be run as two separate statements**, not pasted
 together: a new enum value cannot be used in the transaction that adds it, and the `b` file's
@@ -1271,6 +1273,16 @@ Enforced in the database, not the UI:
 The owner signs up at `/signup`, which creates the shop and signs them straight in — no
 confirmation email (see the `0015` note under *Many shops, one database*). Owners manage
 products; attendants sell and count cash.
+
+**Phone numbers (`0022`).** Sign-up asks for a phone number as well as the email, and stores it
+in one form only: `+254` and nine digits. The form takes it however it is typed (0712…,
+254712…, +254 712-…) and `toKenyaE164()` in `lib/phone.ts` converts it; anything that is not
+nine digits after the country code is refused rather than guessed. The database refuses any
+other shape too (`users_phone_format`), so a later SMS or WhatsApp feature never has to guess
+which form a number is in. The number travels with the sign-up details and a trigger copies it
+onto the account — a separate trigger, so it works whichever sign-up trigger (0015 or 0019) is
+installed. Everyone can add or change their own number in Settings → Your details; it is NULL
+for accounts made before 0022 and for cashiers the owner adds.
 
 **Settings → staff** (`components/staff-management.tsx`, migrations `0015`, `0018`, `0019`)
 lists active staff and invites (`get_shop_staff`). The owner adds a cashier by email, name and a

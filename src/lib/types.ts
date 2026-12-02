@@ -570,6 +570,8 @@ export interface Session {
   role: UserRole;
   full_name: string | null;
   email: string;
+  /** "+254712345678" (migration 0022). Missing on sessions cached before it. */
+  phone?: string | null;
 }
 
 /** A line in the till before it becomes a sale. */

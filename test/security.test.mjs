@@ -491,6 +491,44 @@ const anonTables = (
 expect("a signed-out visitor holds no privilege on any table", anonTables.length === 0, anonTables.join(", "));
 
 // =========================================================================
+// 5c. The phone number on an account (0022)
+// =========================================================================
+const withPhone = await signUp("phone@c.ke", { shop_name: "Duka C", phone: "+254712345678" });
+expect(
+  "the phone typed at sign-up lands on the account, as +254 and nine digits",
+  (await q("select phone from public.users where id=$1", [withPhone])).rows[0]?.phone === "+254712345678",
+);
+const badPhone = await signUp("badphone@c.ke", { shop_name: "Duka D", phone: "0712 345 678" });
+expect(
+  "a malformed number from sign-up is dropped, never allowed to fail the sign-up",
+  (await profile(badPhone))?.role === "owner" &&
+    (await q("select phone from public.users where id=$1", [badPhone])).rows[0].phone === null,
+);
+const ownPhone = await refused(() =>
+  as(withPhone, () => q("update public.users set phone = '+254798765432' where id = $1", [withPhone])),
+);
+expect(
+  "a user can change their own number",
+  ownPhone === null &&
+    (await q("select phone from public.users where id=$1", [withPhone])).rows[0].phone === "+254798765432",
+  ownPhone,
+);
+const otherPhone = await as(withPhone, () =>
+  q("update public.users set phone = '+254700000000' where id = $1 returning id", [owner]),
+);
+expect(
+  "…but not anyone else's",
+  otherPhone.rows.length === 0 &&
+    (await q("select phone from public.users where id=$1", [owner])).rows[0].phone === null,
+);
+for (const bad of ["0712345678", "+25471234567", "+255712345678", "+2540712345678"]) {
+  const msg = await refused(() =>
+    as(withPhone, () => q("update public.users set phone = $2 where id = $1", [withPhone, bad])),
+  );
+  expect(`the database refuses "${bad}"`, /users_phone_format/.test(msg ?? ""), msg ?? "accepted");
+}
+
+// =========================================================================
 // 6. Photos are photos
 // =========================================================================
 const photo = (data) =>
