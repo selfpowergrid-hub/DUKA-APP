@@ -13,8 +13,8 @@
  *   4. A forged token.
  *   5. A removed cashier, still holding a valid token.
  *
- * It WRITES TO PRODUCTION: two shops ("ZZ Security Test A/B") and three test
- * accounts, which persist between runs and are reused. Delete them afterwards
+ * It WRITES TO PRODUCTION: three shops ("ZZ Security Test A/B/C") and four
+ * test accounts, which persist between runs and are reused. Delete them afterwards
  * from Supabase -> Authentication -> Users if you wish (they are listed at the
  * end). Refuses to run unless told it may:
  *
@@ -349,10 +349,35 @@ async function main() {
   const after = await sell(cashier, 100);
   expect("…and records nothing", !ok(after.r), msg(after.r));
 
+  // =========================================================================
+  // 6. Phone numbers (0022)
+  // =========================================================================
+  console.log("\n--- 6. Phone numbers ---");
+  const ownerC = await account(secrets.ownerC ?? `zz-sectest-owner-c@${DOMAIN}`, {
+    shop_name: "ZZ Security Test C",
+    full_name: "Test Owner C",
+    phone: "+254712345678",
+  });
+  secrets.ownerC ??= `zz-sectest-owner-c@${DOMAIN}`;
+  writeFileSync(SECRETS, JSON.stringify(secrets, null, 2));
+  const cRow = (await rest(ownerC.token, "GET", `users?id=eq.${ownerC.id}&select=phone`)).json?.[0];
+  expect("a number given at sign-up lands on the account as +254 and nine digits", cRow?.phone?.startsWith("+254") && cRow.phone.length === 13, JSON.stringify(cRow));
+  const ownNum = await rest(ownerB.token, "PATCH", `users?id=eq.${ownerB.id}`, { phone: "+254798765432" });
+  expect("a user can set their own number", rows(ownNum) === 1, msg(ownNum));
+  for (const bad of ["0712345678", "+25571234567", "+2547123456789"]) {
+    const r = await rest(ownerB.token, "PATCH", `users?id=eq.${ownerB.id}`, { phone: bad });
+    expect(`the database refuses "${bad}"`, !ok(r) && /users_phone_format/.test(msg(r)), msg(r));
+  }
+  expect(
+    "nobody can change another person's number",
+    blocked(await rest(ownerB.token, "PATCH", `users?id=eq.${ownerA.id}`, { phone: "+254700000000" })) &&
+      blocked(await rest(cashier.token, "PATCH", `users?id=eq.${ownerA.id}`, { phone: "+254700000000" })),
+  );
+
   console.log("\n--- Findings ---");
   findings.forEach((f) => console.log(`* ${f}`));
   console.log(
-    `\nTest accounts (delete from Supabase -> Authentication -> Users when done):\n  ${secrets.ownerA}\n  ${secrets.ownerB}\n  ${secrets.cashierA}\nPasswords: ${SECRETS}`,
+    `\nTest accounts (delete from Supabase -> Authentication -> Users when done):\n  ${secrets.ownerA}\n  ${secrets.ownerB}\n  ${secrets.ownerC}\n  ${secrets.cashierA}\nPasswords: ${SECRETS}`,
   );
   console.log(failures ? `\n${failures} ATTACK CHECK(S) FAILED` : "\nALL ATTACK CHECKS PASSED");
   process.exit(failures ? 1 : 0);
