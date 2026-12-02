@@ -413,6 +413,10 @@ for (const vp of VIEWPORTS) {
   await ctx.route("**/rest/v1/rpc/admin_shop_detail*", (route) => route.fulfill({ json: ADMIN_DETAIL }));
   await ctx.route("**/rest/v1/rpc/admin_list_plans*", (route) => route.fulfill({ json: ADMIN_PLANS }));
   await ctx.route("**/rest/v1/rpc/admin_person_detail*", (route) => route.fulfill({ json: ADMIN_PERSON }));
+  await ctx.route("**/rest/v1/rpc/is_platform_admin*", (route) => route.fulfill({ json: true }));
+  await ctx.route("**/rest/v1/rpc/admin_get_settings*", (route) =>
+    route.fulfill({ json: { provider_name: "LogiQ", support_phone: "+254712345678", support_email: "support@example.com" } }),
+  );
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -438,8 +442,23 @@ for (const vp of VIEWPORTS) {
     payments: SUPPLIER_PAYMENTS,
     credits: SUPPLIER_CREDITS,
   });
+  // The admin dashboard has its own sign-in (app/admin), stored under its own
+  // key: give this browser one, so the admin pages are laid out, not the
+  // admin sign-in page.
+  await page.evaluate(() => {
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    localStorage.setItem(
+      "duka-admin-auth",
+      JSON.stringify({
+        access_token: "fixture.admin.token", refresh_token: "fixture-refresh", token_type: "bearer",
+        expires_in: 3600, expires_at: exp,
+        user: { id: "00000000-0000-4000-8000-0000000adfff", aud: "authenticated", role: "authenticated", email: "admin@example.com" },
+      }),
+    );
+  });
 
   for (const route of [
+    "/admin/login",
     "/sell",
     "/products",
     "/debts",
@@ -472,6 +491,7 @@ for (const vp of VIEWPORTS) {
     "/help",
     "/activity",
     "/admin",
+    "/admin?tab=settings",
     `/admin/client?shop=${ADMIN_DETAIL.shop.id}&user=${ADMIN_USERS[1].user_id}`,
     `/admin/client?user=${ADMIN_NOSHOP.user_id}`,
   ]) {

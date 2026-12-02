@@ -7,15 +7,15 @@ import {
   getSettings,
   listUsers,
   setSetting,
+  changeAdminPassword,
   type AdminUser,
 } from "@/lib/admin";
 import { isMissingMigration } from "@/lib/sync";
 import { formatDay } from "@/lib/format";
 import { formatKenyaPhone, toKenyaE164, localPart } from "@/lib/phone";
-import { useSyncStatus } from "@/hooks/use-sync-status";
 import { SectionTabs, ActionBar } from "@/components/section-tabs";
 import { PhoneInput } from "@/components/phone-input";
-import { Button, Field, Input, Notice, SearchInput, Spinner } from "@/components/ui";
+import { Button, Field, Input, Notice, PasswordInput, SearchInput, Spinner } from "@/components/ui";
 import { StatusBadge } from "@/components/admin-status-badge";
 
 /**
@@ -40,33 +40,83 @@ function AdminScreen() {
   const params = useSearchParams();
   const router = useRouter();
   const tab = params.get("tab") === "settings" ? "settings" : "people";
-  const sync = useSyncStatus();
 
+  // Who may be here is decided by app/admin/layout.tsx (and, for every
+  // function, by the database). This page only shows.
   const tabs = [
     { key: "people", label: "Clients & people", active: tab === "people", onSelect: () => router.replace("/admin", { scroll: false }) },
-    { key: "settings", label: "Your contact details", active: tab === "settings", onSelect: () => router.replace("/admin?tab=settings", { scroll: false }) },
+    { key: "settings", label: "Settings", active: tab === "settings", onSelect: () => router.replace("/admin?tab=settings", { scroll: false }) },
   ];
-
-  if (sync.account && !sync.account.is_admin) {
-    return (
-      <div className="mx-auto w-full max-w-3xl p-4 lg:p-6">
-        <h1 className="text-2xl font-bold">Admin</h1>
-        <div className="mt-4">
-          <Notice tone="warn">This area is only for the provider of Duka Lite.</Notice>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 p-4 lg:p-6">
       <div>
-        <h1 className="text-2xl font-bold lg:text-3xl">Admin</h1>
+        <h1 className="text-2xl font-bold lg:text-3xl">Clients</h1>
         <p className="text-muted">Every client of Duka Lite, and everyone who signs in for them.</p>
       </div>
       <SectionTabs label="Admin" tabs={tabs} />
-      {tab === "people" ? <People /> : <ProviderSettings />}
+      {tab === "people" ? (
+        <People />
+      ) : (
+        <div className="flex flex-col gap-4">
+          <ProviderSettings />
+          <ChangePassword />
+        </div>
+      )}
     </div>
+  );
+}
+
+/** The admin's own password. Supabase enforces its minimum length too. */
+function ChangePassword() {
+  const [pw, setPw] = useState("");
+  const [again, setAgain] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setMsg(null);
+    if (pw !== again) {
+      setError("The two passwords are not the same.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await changeAdminPassword(pw);
+      setMsg("Password changed. Use the new one next time you sign in.");
+      setPw("");
+      setAgain("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change it");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="flex max-w-2xl flex-col gap-4 rounded-2xl border border-line bg-surface p-4 shadow-sm sm:p-6">
+      <div>
+        <h2 className="text-lg font-bold">Change your admin password</h2>
+        <p className="text-sm text-muted">
+          This account can see every client, pause shops and set anyone&apos;s password. Use a long
+          password nobody could guess, and keep it to yourself.
+        </p>
+      </div>
+      <Field label="New password" hint="At least 8 characters; longer is better.">
+        <PasswordInput value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" required />
+      </Field>
+      <Field label="New password again">
+        <PasswordInput value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required />
+      </Field>
+      {error && <Notice>{error}</Notice>}
+      {msg && <Notice tone="cash">{msg}</Notice>}
+      <Button type="submit" disabled={busy || pw.length < 8} className="sm:w-48">
+        {busy ? <Spinner /> : "Change password"}
+      </Button>
+    </form>
   );
 }
 

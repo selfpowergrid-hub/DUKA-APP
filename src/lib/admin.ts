@@ -1,6 +1,7 @@
 "use client";
 
-import { supabase } from "./supabase";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { adminSupabase, supabase } from "./supabase";
 
 /**
  * The provider's admin (migration 0023). Every call here is a database
@@ -104,13 +105,73 @@ export type ShopDetail = {
   history: Array<{ action: string; at: string; detail: Record<string, unknown>; actor: string | null }>;
 };
 
-async function call<T>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
-  const { data, error } = await supabase().rpc(fn, args);
+/**
+ * Every admin call goes out under the ADMIN DASHBOARD's own sign-in
+ * (adminSupabase), never a shop user's. The one exception is the shop app
+ * asking about its own account, which uses the shop's sign-in.
+ */
+async function call<T>(
+  fn: string,
+  args: Record<string, unknown> = {},
+  client: SupabaseClient = adminSupabase(),
+): Promise<T> {
+  const { data, error } = await client.rpc(fn, args);
   if (error) throw new Error(error.message);
   return data as T;
 }
 
-export const myAccountStatus = () => call<AccountStatus | null>("my_account_status");
+/** For the SHOP app: how this shop's own account stands. */
+export const myAccountStatus = () => call<AccountStatus | null>("my_account_status", {}, supabase());
+
+// ---------------------------------------------------------------------------
+// The admin dashboard's own sign-in
+// ---------------------------------------------------------------------------
+
+/** Who is signed in to the admin dashboard, if anyone. */
+export async function adminSessionEmail(): Promise<string | null> {
+  const { data } = await adminSupabase().auth.getSession();
+  return data.session?.user.email ?? null;
+}
+
+/**
+ * Sign in to the admin dashboard. Refuses — and signs straight back out — an
+ * account that is not one of the provider's admins, so a shop owner's
+ * password opens nothing here.
+ */
+export async function adminSignIn(email: string, password: string): Promise<void> {
+  const sb = adminSupabase();
+  const { error } = await sb.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
+  if (error) {
+    throw new Error(/invalid login credentials/i.test(error.message) ? "Wrong email or password." : error.message);
+  }
+  const { data: isAdmin, error: e2 } = await sb.rpc("is_platform_admin");
+  if (e2 || isAdmin !== true) {
+    await sb.auth.signOut({ scope: "local" });
+    throw new Error("That account is not an admin of Duka Lite.");
+  }
+}
+
+/** Still an admin? (Checked on every visit, not just at sign-in.) */
+export async function adminCheck(): Promise<"admin" | "not_admin" | "signed_out" | "offline"> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return "offline";
+  const sb = adminSupabase();
+  const { data } = await sb.auth.getSession();
+  if (!data.session) return "signed_out";
+  const { data: isAdmin, error } = await sb.rpc("is_platform_admin");
+  if (error) return /jwt|token/i.test(error.message) ? "signed_out" : "offline";
+  return isAdmin === true ? "admin" : "not_admin";
+}
+
+export async function adminSignOut(): Promise<void> {
+  await adminSupabase().auth.signOut({ scope: "local" });
+}
+
+/** Change the admin's own password. Supabase enforces its minimum length. */
+export async function changeAdminPassword(password: string): Promise<void> {
+  if (password.length < 8) throw new Error("Use at least 8 characters.");
+  const { error } = await adminSupabase().auth.updateUser({ password });
+  if (error) throw new Error(error.message);
+}
 export const listUsers = () => call<AdminUser[]>("admin_list_users");
 export const shopDetail = (shopId: string) => call<ShopDetail>("admin_shop_detail", { p_shop: shopId });
 export const listPlans = () => call<Plan[]>("admin_list_plans");

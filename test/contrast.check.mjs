@@ -174,12 +174,18 @@ ratio("active pill label", "frame", "canvas", 7);
   const { readdirSync, statSync } = await import("node:fs");
   const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
   const ALLOWED = new Set(["app-shell.tsx", "sync-indicator.tsx", "section-tabs.tsx", "globals.css"]);
+  // The admin dashboard's own top bar (app/admin) — its frame, not content.
+  const ALLOWED_PATHS = new Set(["app/admin/layout.tsx"]);
   const offenders = [];
   const walk = (dir) => {
     for (const name of readdirSync(dir)) {
       const p = join(dir, name);
       if (statSync(p).isDirectory()) walk(p);
-      else if (/\.(tsx?|css)$/.test(name) && !ALLOWED.has(name)) {
+      else if (
+        /\.(tsx?|css)$/.test(name) &&
+        !ALLOWED.has(name) &&
+        !ALLOWED_PATHS.has(p.slice(SRC.length + 1).split("\\").join("/"))
+      ) {
         if (/\b(?:bg|text|border|ring|from|to|via|fill|stroke|outline|shadow|decoration|divide)-(?:on-)?frame\b/.test(readFileSync(p, "utf8")))
           offenders.push(p.slice(SRC.length + 1));
       }

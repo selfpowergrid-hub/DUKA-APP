@@ -1275,10 +1275,20 @@ Everything above keeps shops apart. The provider of Duka Lite also needs to see 
 who the clients are, how they use it, whether they have paid — and to pause a shop that has not.
 `/admin` does that, without opening a single table:
 
+- **A separate dashboard, not part of the till.** `app/admin` has its own layout (an evergreen top
+  bar, no shop menu, no sync, no offline copy), its own sign-in at `/admin/login`, and its own
+  Supabase client (`adminSupabase()`, storage key `duka-admin-auth`) — so signing in as the admin
+  never replaces, or rides along with, a shop user's session in the same browser. The shop's
+  `SessionProvider` leaves `/admin*` alone. The layout re-asks `is_platform_admin()` on every visit
+  and signs a non-admin straight back out; a shop owner's password opens nothing here. Mixed-case
+  addresses (`/Admin`) reach it through `app/not-found.tsx`.
 - **Who is an admin.** `platform_admins`, a list of the provider's own people — not a shop role,
-  and not something any app screen can grant. Added once by SQL (the end of 0023 shows how), so
-  no one's email lives in the code. The Admin menu item appears only for them, and
-  `my_account_status().is_admin` is what the app reads.
+  and not something any app screen can grant. `supabase/create_admin_account.sql` makes (or
+  resets) a dedicated admin login with **no shop**: it inserts into `auth.users` and
+  `auth.identities` with `session_replication_role = replica`, so the sign-up triggers do not give
+  it a shop, then adds it to `platform_admins`. The email and password are typed into the SQL
+  editor only — never into this repository. The admin changes their own password under
+  *Settings → Change your admin password*.
 - **Every cross-shop read and every lever is a `SECURITY DEFINER` function that starts with
   `require_platform_admin()`:** `admin_list_users` (everyone, with shop, phone, plan, last
   sign-in), `admin_shop_detail` (people, usage counts, plan, payments, history — never the shop's

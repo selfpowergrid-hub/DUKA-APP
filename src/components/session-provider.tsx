@@ -58,6 +58,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (loading) return;
+    // The provider's admin dashboard is a separate app with its own sign-in
+    // (app/admin): a shop's session neither guards it nor is sent there.
+    if (pathname === "/admin" || pathname.startsWith("/admin/")) return;
     const isPublic = PUBLIC_ROUTES.includes(pathname);
     if (!session && !isPublic) router.replace("/login");
     if (session && isPublic) router.replace("/sell");
