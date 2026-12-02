@@ -333,6 +333,23 @@ spaces ignored) was already used on another sale *in the same shop*, pointing at
 counted for two sales is the classic way to pocket the second customer's cash. Whichever sale
 reaches the server second is the one noted, since phones sync in any order.
 
+**Operations and the law** — kept in `docs/`, not here, because they are for people rather than
+for the code:
+
+- `docs/security/BACKUPS.md` — the free plan keeps no backups, so `.github/workflows/backup.yml`
+  dumps the database nightly, **encrypts** it (it holds patient names and password hashes), keeps
+  it 30 days as a private artifact rather than in git, and proves it restores by loading it into a
+  throwaway database on the runner. Needs two repository secrets; repositories without them skip.
+- `docs/security/RUNBOOK.md` — contain, find out, tell, record, fix; which leaked secret matters
+  and how to rotate it; the DPA s.43 deadlines (controller → Commissioner 72 h, processor →
+  controller 48 h) and who is controller of what.
+- `docs/security/DASHBOARD_CHECKLIST.md` — the settings no commit can change: MFA everywhere,
+  SMTP, redirect URLs, Vercel preview protection, phone screen locks.
+- `docs/legal/` — the data inventory and questions for an advocate (the open one: **DPA s.49
+  requires the patient's consent for health data processed outside Kenya**, and the database is
+  outside Kenya), with drafts of the privacy policy, terms (including the processing agreement)
+  and a notice for shops to display. Drafts only — not published in the app until reviewed.
+
 **Photos are WebP, JPEG or PNG (`0018`).** An SVG is a document that can carry script. The app
 also now measures the encoded photo — what the database actually limits — instead of the raw file,
 which is a third smaller: a 160 KB photo used to pass on the phone and then be refused at sync for
@@ -1243,7 +1260,7 @@ products; attendants sell and count cash.
 
 **Settings → staff** (`components/staff-management.tsx`, migrations `0015`, `0018`, `0019`)
 lists active staff and invites (`get_shop_staff`). The owner adds a cashier by email, name and a
-password of at least six characters: `createStaffMember` registers the invite with
+password of at least eight characters: `createStaffMember` registers the invite with
 `create_attendant`, then signs the cashier up through `ephemeralSupabase()` — a non-persisting
 client with its own `storageKey` — so the owner's own session is untouched.
 

@@ -1,0 +1,134 @@
+# Nightly database backup — see docs/security/BACKUPS.md.
+#
+# Supabase's free plan keeps no backups at all, so this is the shop's only
+# copy if the database is damaged, deleted or the account is lost.
+#
+# Follows Supabase's own guide (supabase.com/docs/guides/deployment/ci/backups)
+# with two changes, both because the dump holds patient names, phone numbers
+# and password hashes:
+#   * it is ENCRYPTED before it leaves the runner, and
+#   * it is kept as a private 30-day workflow artifact, never committed to git
+#     (git history keeps everything forever).
+#
+# Then it proves the backup restores, by loading it into a throwaway local
+# Supabase database on the runner and counting the rows. A backup nobody has
+# restored is a hope, not a backup.
+#
+# Needs two repository secrets (Settings -> Secrets and variables -> Actions):
+#   SUPABASE_DB_URL     the Session pooler connection string (runners are IPv4)
+#   BACKUP_PASSPHRASE   a long passphrase, also kept somewhere OFF this account
+# A repository without them skips quietly, so the copies of this code in the
+# other two GitHub repositories do nothing.
+
+name: Database backup
+
+on:
+  schedule:
+    - cron: "30 0 * * *" # 03:30 in Nairobi, after closing
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Is backup set up in this repository?
+        id: gate
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::notice::No SUPABASE_DB_URL / BACKUP_PASSPHRASE secret here, so nothing to back up. See docs/security/BACKUPS.md."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: supabase/setup-cli@v1
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          version: latest
+
+      - name: Dump roles, schema and data
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/backup"
+          cd "$RUNNER_TEMP/backup"
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f roles.sql --role-only
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f schema.sql
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f data.sql --use-copy --data-only \
+            -x "storage.buckets_vectors" -x "storage.vector_indexes"
+          ls -l
+
+      - name: Encrypt
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          stamp="$(date -u +%Y-%m-%d_%H%M)"
+          pass="$(mktemp)"; chmod 600 "$pass"
+          printf '%s' "$BACKUP_PASSPHRASE" > "$pass"
+          mkdir -p "$RUNNER_TEMP/out"
+          tar -czf - -C "$RUNNER_TEMP/backup" roles.sql schema.sql data.sql \
+            | gpg --batch --yes --pinentry-mode loopback --passphrase-file "$pass" \
+                  --symmetric --cipher-algo AES256 \
+                  -o "$RUNNER_TEMP/out/duka-backup-$stamp.tar.gz.gpg"
+          rm -f "$pass"
+          echo "STAMP=$stamp" >> "$GITHUB_ENV"
+          ls -l "$RUNNER_TEMP/out"
+
+      # Uploaded BEFORE the restore check: a check that fails must never cost
+      # the backup itself.
+      - uses: actions/upload-artifact@v4
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          name: duka-backup-${{ env.STAMP }}
+          path: ${{ runner.temp }}/out/*.gpg
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Restore check (into a throwaway local database)
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/restore-check"
+          cd "$RUNNER_TEMP/restore-check"
+          supabase init
+          # Same Postgres major version as the live database, or a perfectly
+          # good dump can fail to load for reasons that have nothing to do
+          # with the backup.
+          major="$(psql -tA --dbname "$SUPABASE_DB_URL" -c 'show server_version_num' | cut -c1-2)"
+          sed -i "s/^major_version = .*/major_version = $major/" supabase/config.toml
+          echo "Restoring into Postgres $major"
+          supabase db start
+          DB=postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          psql --single-transaction --variable ON_ERROR_STOP=1 \
+            --file "$RUNNER_TEMP/backup/roles.sql" \
+            --file "$RUNNER_TEMP/backup/schema.sql" \
+            --command 'SET session_replication_role = replica' \
+            --file "$RUNNER_TEMP/backup/data.sql" \
+            --dbname "$DB"
+          # Counts only — never row contents — go into the run's summary.
+          {
+            echo "### Backup $STAMP restored cleanly"
+            echo
+            echo "| table | rows |"
+            echo "|---|---|"
+            for t in shops users products sales sale_items stock_movements customers debt_entries dispensing_records activity_log; do
+              n=$(psql -tA --dbname "$DB" -c "select count(*) from public.$t" 2>/dev/null || echo "-")
+              echo "| $t | $n |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          supabase stop --no-backup
+
+      - name: Remove the unencrypted dump
+        if: always() && steps.gate.outputs.enabled == 'true'
+        run: rm -rf "$RUNNER_TEMP/backup"

@@ -59,8 +59,8 @@ export function StaffManagement() {
     setBusy(true);
 
     try {
-      if (password.length < 6) {
-        throw new Error("Password must be at least 6 characters");
+      if (password.length < 8) {
+        throw new Error("Password must be at least 8 characters");
       }
 
       const added = email.trim().toLowerCase();
@@ -203,10 +203,10 @@ export function StaffManagement() {
           </Field>
         </div>
 
-        <Field label="Assign Password" hint="Direct login password for their phone (min 6 chars)">
+        <Field label="Assign Password" hint="Direct login password for their phone (at least 8 characters)">
           <PasswordInput
             required
-            minLength={6}
+            minLength={8}
             placeholder="Set a password for them"
             value={password}
             onChange={(e) => setPassword(e.target.value)}

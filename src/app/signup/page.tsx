@@ -139,9 +139,9 @@ export default function SignupPage() {
               onChange={(e) => setEmail(e.target.value)}
             />
           </Field>
-          <Field label="Password" hint="At least 6 characters.">
+          <Field label="Password" hint="At least 8 characters.">
             <PasswordInput
-              minLength={6}
+              minLength={8}
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
