@@ -405,7 +405,9 @@ declare
     'join_invited_shop',
     -- 0020: writes an activity-log line as whoever is signed in. A client
     -- holding it could forge the log.
-    'write_activity'
+    'write_activity',
+    -- 0023: platform admin internals
+    'admin_audit', 'require_platform_admin'
   ];
 begin
   for f in

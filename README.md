@@ -43,7 +43,8 @@ Create a project at [supabase.com](https://supabase.com), then in **SQL Editor**
 24. `supabase/migrations/0020_activity_log.sql` — the owner's activity log; repeated M-Pesa codes noted
 25. `supabase/migrations/0021_column_permissions.sql` — **security:** cashiers cannot change their own role; anon has no table access
 26. `supabase/migrations/0022_user_phone.sql` — a phone number on every account, as +254 and nine digits
-27. `supabase/seed.sql` — 20 realistic duka products with opening stock
+27. `supabase/migrations/0023_platform_admin.sql` — the provider's admin: every client, pausing shops, plans groundwork. Then add yourself as an admin (the end of the file says how)
+28. `supabase/seed.sql` — 20 realistic duka products with opening stock
 
 **0003a/0003b, 0007a/0007b, 0009a/0009b and 0017a/0017b must each be run as two separate statements**, not pasted
 together: a new enum value cannot be used in the transaction that adds it, and the `b` file's
@@ -1267,6 +1268,51 @@ Enforced in the database, not the UI:
 - `quantity` is excluded from the column-level UPDATE grant on `products`.
 - RLS scopes every table by `shop_id` through a `SECURITY DEFINER` helper, which is also what
   avoids the classic infinite recursion of policies on `users` that query `users`.
+
+## The provider's admin (`0023`)
+
+Everything above keeps shops apart. The provider of Duka Lite also needs to see *across* them —
+who the clients are, how they use it, whether they have paid — and to pause a shop that has not.
+`/admin` does that, without opening a single table:
+
+- **Who is an admin.** `platform_admins`, a list of the provider's own people — not a shop role,
+  and not something any app screen can grant. Added once by SQL (the end of 0023 shows how), so
+  no one's email lives in the code. The Admin menu item appears only for them, and
+  `my_account_status().is_admin` is what the app reads.
+- **Every cross-shop read and every lever is a `SECURITY DEFINER` function that starts with
+  `require_platform_admin()`:** `admin_list_users` (everyone, with shop, phone, plan, last
+  sign-in), `admin_shop_detail` (people, usage counts, plan, payments, history — never the shop's
+  records themselves), `admin_set_shop_status`, `admin_set_subscription`, `admin_record_payment`,
+  `admin_set_user_active`, `admin_set_password`, `admin_set_setting`. Each one writes to
+  `platform_audit`, which nobody can edit or delete.
+- **Passwords are never viewable** — Supabase stores a one-way bcrypt hash, and so does
+  `admin_set_password`, which sets a *temporary* one for a locked-out client (`test:admin` proves
+  it verifies the way Supabase checks a sign-in). The audit records that it was set, never what to.
+
+**Pausing a shop.** `shops.status = 'paused'` makes `current_shop_id()` — the function every policy
+and RPC asks "which shop?" — **raise** "This shop's account is paused…" for everyone in it. It
+does not return "no shop": an empty answer reads to a phone as an empty shop, and the replace-all
+reference data (portions) would be wiped by it. A loud error cannot wipe anything. Nothing is
+deleted server-side either. On the phone, the sync loop asks `my_account_status()` (which
+deliberately does *not* call `current_shop_id()`) and, while paused, sends nothing, fetches
+nothing and counts nothing as a failure; the queue waits untouched and goes the moment the shop is
+resumed. The status is kept in `meta`, so switching the internet off does not unpause the till.
+Every screen except Settings and Help is replaced by a paused notice with the reason and the
+provider's contact details (set in Admin → Your contact details). An owner cannot un-pause
+their own shop: `shops` UPDATE is back to its column list (`name`, `reminder_template`) and a
+guard trigger refuses the pause fields from any client — the same Supabase-default-grants hole
+0021 closed on `users`.
+
+**Plans — the groundwork.** `plans` (the price list, readable by any signed-in user),
+`subscriptions` (one per shop; every shop, old and new, starts on `free`), and
+`subscription_payments` (recorded by hand for now; one that says what it covers moves the paid-up
+date on and clears *past due*). Owners can read their own plan and payments — ready for a "My
+plan" screen — and nobody but an admin function writes any of them. Prices, limits and automatic
+M-Pesa collection come next, into these same tables.
+
+`npm run test:admin` (48 checks, with pgcrypto loaded) covers who may call what, the list, pausing
+and resuming, plans and payments, temporary passwords and the audit trail; `test:push` proves a
+paused phone holds its work and sends it on resume.
 
 ## Staff accounts
 

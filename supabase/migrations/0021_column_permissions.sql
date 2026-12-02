@@ -135,7 +135,8 @@ do $$
 declare
   f record;
   internal text[] := array[
-    'seed_default_units', 'recompute_product_quantity', 'join_invited_shop', 'write_activity'
+    'seed_default_units', 'recompute_product_quantity', 'join_invited_shop', 'write_activity',
+    'admin_audit', 'require_platform_admin'
   ];
 begin
   for f in

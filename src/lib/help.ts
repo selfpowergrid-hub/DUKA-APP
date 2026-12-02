@@ -441,6 +441,14 @@ export const HELP: HelpSection[] = [
         keywords: "name rename shop profile my details account change spelling phone number mobile +254",
       },
       {
+        q: "It says the shop's account is paused",
+        a: [
+          "The provider of Duka Lite has put the account on hold — usually for an unpaid subscription. The screen says why, and who to call.",
+          "Nothing is deleted. Every sale already on your phones is kept and sends by itself the moment the account is restored. Settings → Sync shows what is waiting.",
+        ],
+        keywords: "paused suspended blocked locked subscription payment account on hold",
+      },
+      {
         q: "Removing someone who no longer works here",
         a: [
           "Settings → Staff, then Remove next to their name. They lose access straight away, even on a phone that is still signed in. Everything they recorded stays, under their name.",

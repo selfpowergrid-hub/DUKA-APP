@@ -140,6 +140,7 @@ expect(
 );
 
 const INTERNAL = ["seed_default_units", "recompute_product_quantity", "join_invited_shop", "write_activity",
+  "admin_audit", "require_platform_admin",
   "handle_new_user", "handle_user_confirmed", "auto_confirm_user", "check_sale"];
 const leaked = fns.filter((f) => INTERNAL.includes(f.proname) && f.authd);
 expect(

@@ -403,7 +403,7 @@ declare
   internal text[] := array[
     'seed_default_units', 'recompute_product_quantity', 'join_invited_shop',
     -- writes a log line as whoever is signed in, with any action: internal
-    'write_activity'
+    'write_activity', 'admin_audit', 'require_platform_admin'
   ];
 begin
   for f in

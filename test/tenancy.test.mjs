@@ -42,12 +42,16 @@ const MIGRATIONS = readdirSync(MIGDIR)
 const DENY_ALL = {
   pending_invites:
     "written by create_attendant() and read by the signup trigger, both SECURITY DEFINER",
+  platform_audit: "the provider's admin trail (0023) — written and read only by admin_* functions",
 };
 
 const EXEMPT = {
   shops: "the tenant itself — scoped by its own id, not by shop_id",
   sale_items: "scoped through its sale; carries shop_id too and is checked below",
   pending_invites: "keyed by email before a user exists; carries shop_id",
+  platform_admins: "the provider's own people (0023) — no policy, reached only through is_platform_admin()",
+  plans: "the price list (0023) — the same for every shop, readable by anyone signed in, written only by admins",
+  platform_settings: "the provider's contact details (0023) — no policy, reached only through functions",
 };
 
 const db = new PGlite();
@@ -243,7 +247,8 @@ await db.exec("set role authenticated;");
 
 const scoped = tables
   .map((t) => t.table)
-  .filter((t) => !["shops", "pending_invites"].includes(t));
+  // plans is the one table every shop is MEANT to share: the price list.
+  .filter((t) => !["shops", "pending_invites", "plans"].includes(t));
 
 for (const table of scoped) {
   const seenByA = Number(

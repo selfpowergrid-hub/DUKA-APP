@@ -6,6 +6,7 @@ import { supabase, isSupabaseConfigured } from "./supabase";
 import { MONEY_KINDS } from "./types";
 import type { DiscardedEntry, OutboxEntry, Product, Session } from "./types";
 import { uuid } from "./uuid";
+import { isShopPaused, myAccountStatus, type AccountStatus } from "./admin";
 
 /**
  * Sync engine.
@@ -40,6 +41,11 @@ export type SyncStatus = {
    * signs in again — and the app must ASK, because waiting will not fix it.
    */
   authExpired: boolean;
+  /**
+   * The shop's account (0023): paused or not, its plan, whether this person is
+   * one of the provider's admins, and who to call. Null until first known.
+   */
+  account: AccountStatus | null;
 };
 
 type Listener = (s: SyncStatus) => void;
@@ -52,6 +58,7 @@ let status: SyncStatus = {
   lastError: null,
   lastSyncAt: null,
   authExpired: false,
+  account: null,
 };
 
 const listeners = new Set<Listener>();
@@ -1269,6 +1276,31 @@ export async function serverAuthState(session: Session): Promise<"ok" | "expired
   }
 }
 
+/** When the account status was last asked for. */
+let lastAccountCheck = 0;
+
+/**
+ * Ask the server how this shop's account stands, and remember the answer.
+ * A database without 0023 has no such question: that counts as "not paused".
+ * A network failure keeps the last answer — never un-pauses by accident.
+ */
+export async function checkAccount(): Promise<AccountStatus | null> {
+  try {
+    const account = await myAccountStatus();
+    lastAccountCheck = Date.now();
+    emit({ account: account ?? null });
+    if (account) await metaSet(META_KEYS.account, account);
+    return account ?? null;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (isMissingMigration(message)) {
+      lastAccountCheck = Date.now();
+      return null;
+    }
+    return status.account;
+  }
+}
+
 /** Whether the previous cycle found the server sign-in good. */
 let authWasOk = false;
 /** Last time a push's auth error was answered with a token refresh. */
@@ -1352,6 +1384,15 @@ export async function flush(): Promise<void> {
     }
     if (status.authExpired) emit({ authExpired: false, lastError: null });
 
+    // Is this shop paused (0023)? Asked at most once a minute — and every
+    // cycle while it IS paused, so a resume is noticed at once. A paused shop
+    // sends nothing and fetches nothing: its queue waits, untouched, and goes
+    // the moment the shop is resumed. Nothing on this phone is lost.
+    if (status.account?.shop_status === "paused" || Date.now() - lastAccountCheck > 60_000) {
+      const account = await checkAccount();
+      if (account?.shop_status === "paused") return;
+    }
+
     const now = Date.now();
     const due = (await db.outbox.orderBy("seq").toArray()).filter(
       (e) => e.next_attempt_at <= now,
@@ -1368,6 +1409,14 @@ export async function flush(): Promise<void> {
         collectProductIds(entry, touchedProducts);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
+
+        // The shop was paused between the check above and this request. Not
+        // this entry's fault: stop, count nothing, keep it queued.
+        if (isShopPaused(message)) {
+          hardFailure = true;
+          await checkAccount();
+          break;
+        }
 
         // The server did not know who sent it — the token died between the
         // check above and this request. Not this entry's fault, so it is never
@@ -1521,6 +1570,10 @@ export async function pullAll(session: Session): Promise<void> {
 export function start(): void {
   if (started || typeof window === "undefined") return;
   started = true;
+  // A shop paused when last online stays paused with the radio off.
+  void metaGet<AccountStatus>(META_KEYS.account).then((a) => {
+    if (a && !status.account) emit({ account: a });
+  });
 
   // Back online, or back on screen: whatever is waiting goes immediately,
   // backoff or not.

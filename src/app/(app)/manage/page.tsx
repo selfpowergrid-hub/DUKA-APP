@@ -5,6 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { supplierBalances } from "@/lib/suppliers";
 import { useRequireOwner } from "@/components/require-owner";
+import { useSyncStatus } from "@/hooks/use-sync-status";
 import { money, todayInNairobi } from "@/lib/format";
 import type { ReactNode } from "react";
 
@@ -17,6 +18,7 @@ import type { ReactNode } from "react";
  */
 export default function ManagePage() {
   const allowed = useRequireOwner();
+  const isAdmin = useSyncStatus().account?.is_admin === true;
   const stats = useLiveQuery(async () => {
     const [products, suppliers, balances, customers, today] = await Promise.all([
       db.products.filter((p) => p.is_active).count(),
@@ -94,6 +96,7 @@ export default function ManagePage() {
         <Tile href="/settings" title="Settings & staff" hint="Cashiers, reminders, backups" />
         <Tile href="/activity" title="Activity log" hint="Price and staff changes, unsent work given up on" />
         <Tile href="/help" title="Help" hint="How everything works" />
+        {isAdmin && <Tile href="/admin" title="Admin" hint="Every client, plans, pausing" primary />}
       </Group>
     </div>
   );

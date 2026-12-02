@@ -191,6 +191,12 @@ export const META_KEYS = {
    * reinstall starts from the shop's own wording instead of the default.
    */
   reminderTemplate: "reminder_template",
+  /**
+   * The shop's account as the server last described it (0023): paused or not,
+   * its plan, and who to call. Kept so a paused shop stays paused with the
+   * radio off, rather than becoming usable by switching the internet off.
+   */
+  account: "account_status",
 } as const;
 
 export async function metaGet<T>(key: string): Promise<T | undefined> {

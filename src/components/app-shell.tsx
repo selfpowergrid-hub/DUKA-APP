@@ -7,6 +7,8 @@ import { SyncIndicator } from "./sync-indicator";
 import { SessionExpiredBanner } from "./session-expired-banner";
 import { useSession } from "./session-provider";
 import { signOut } from "@/lib/auth";
+import { useSyncStatus } from "@/hooks/use-sync-status";
+import { PausedScreen } from "./paused-screen";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { todayInNairobi } from "@/lib/format";
@@ -31,6 +33,7 @@ type IconName =
   | "closing"
   | "reports"
   | "manage"
+  | "admin"
   | "help"
   | "signout";
 
@@ -91,6 +94,12 @@ function Icon({ name, className = "h-5 w-5" }: { name: IconName; className?: str
         <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
       </>
     ),
+    admin: (
+      <>
+        <path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6z" />
+        <path d="m9 12 2 2 4-4" />
+      </>
+    ),
     help: (
       <>
         <circle cx="12" cy="12" r="9" />
@@ -149,6 +158,21 @@ function isActive(pathname: string, href: string) {
   if (href === "/manage")
     return under("/manage") || under("/suppliers") || under("/purchases") || under("/activity");
   return under(href);
+}
+
+/**
+ * The provider's own console (0023): only for platform admins, whatever their
+ * role in their own shop. The database refuses everyone else regardless.
+ */
+const ADMIN_TAB: { href: string; label: string; icon: IconName } = {
+  href: "/admin",
+  label: "Admin",
+  icon: "admin",
+};
+
+/** While a shop is paused, these stay open: unsent work, and help. */
+function openWhilePaused(pathname: string) {
+  return ["/settings", "/help", "/admin"].some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
 /** Owner-only, and on the desktop rail only — a sixth phone tab would not fit. */
@@ -213,7 +237,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (t.href === "/reports" && !isOwner) return false;
     return true;
   });
-  const railTabs = isOwner ? [...visibleTabs, MANAGE_TAB] : visibleTabs;
+  const sync = useSyncStatus();
+  const isAdmin = sync.account?.is_admin === true;
+  const paused = sync.account?.shop_status === "paused";
+  const railTabs = [
+    ...(isOwner ? [...visibleTabs, MANAGE_TAB] : visibleTabs),
+    ...(isAdmin ? [ADMIN_TAB] : []),
+  ];
   const activeIndex = railTabs.findIndex((t) => isActive(pathname, t.href));
 
   async function handleSignOut() {
@@ -389,7 +419,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           {/* On every screen: an expired sign-in blocks all sending, and the
               user must be told where they are, not only on Settings. */}
           <SessionExpiredBanner />
-          {children}
+          {paused && sync.account && !openWhilePaused(pathname) ? (
+            <PausedScreen account={sync.account} />
+          ) : (
+            children
+          )}
         </main>
       </div>
 

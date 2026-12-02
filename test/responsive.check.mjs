@@ -142,6 +142,31 @@ const SALE_FLAGS = [
 ];
 
 // One of every kind of activity-log line (0020), long names included.
+const ADMIN_SHOP = "00000000-0000-4000-8000-0000000ad001";
+const ADMIN_USERS = [
+  ["Njeri Wanjiru", "owner@duka.ke", "+254712345678", "owner", true, "Duka ya Mama Njeri", "active"],
+  ["Kamau Mwangi wa Kariuki", "a.very.long.cashier.email.address@example.co.ke", null, "attendant", true, "Duka ya Mama Njeri", "active"],
+  ["Otieno", "otieno@chemist.ke", "+254798765432", "owner", true, "Otieno Chemist & Cosmetics Limited, Kisumu Branch", "paused"],
+  ["Achieng", "achieng@chemist.ke", null, "attendant", false, "Otieno Chemist & Cosmetics Limited, Kisumu Branch", "paused"],
+].map(([full_name, email, phone, role, user_active, shop_name, shop_status], i) => ({
+  user_id: `00000000-0000-4000-8000-0000000ad1${String(i).padStart(2, "0")}`,
+  full_name, email, phone, role, user_active, joined_at: flagAt, last_sign_in_at: i === 3 ? null : flagAt,
+  email_confirmed: i !== 3, shop_id: i < 2 ? ADMIN_SHOP : "00000000-0000-4000-8000-0000000ad002",
+  shop_name, shop_status, plan_code: "free", sub_status: "active", period_end: null,
+}));
+const ADMIN_DETAIL = {
+  shop: { id: ADMIN_SHOP, name: "Duka ya Mama Njeri", status: "paused", paused_at: flagAt,
+    paused_reason: "December subscription not paid", created_at: flagAt },
+  subscription: { plan_code: "free", status: "past_due", started_at: flagAt, current_period_end: "2026-11-30", notes: "Promised to pay Friday", updated_at: flagAt },
+  people: ADMIN_USERS.slice(0, 2).map((u) => ({ user_id: u.user_id, full_name: u.full_name, email: u.email, phone: u.phone,
+    role: u.role, is_active: u.user_active, joined_at: u.joined_at, last_sign_in_at: u.last_sign_in_at, email_confirmed: u.email_confirmed })),
+  usage: { products: 20, customers: 3, sales_30d: 142, takings_30d: 48210, sales_all: 610, last_sale_at: flagAt },
+  payments: [{ id: "p1", amount: 500, method: "mpesa", reference: "SGH7X2K9LM", paid_on: "2026-11-02", covers_until: "2026-11-30", note: null, created_at: flagAt }],
+  history: [{ action: "shop_paused", at: flagAt, detail: { reason: "December subscription not paid" }, actor: "Provider" },
+    { action: "payment_recorded", at: flagAt, detail: {}, actor: "Provider" }],
+};
+const ADMIN_PLANS = [{ code: "free", name: "Free (before plans launch)", price_kes: 0, billing_period: "free", trial_days: 0, max_staff: null, max_products: null, is_active: true }];
+
 const ACTIVITY = [
   ["product_changed", { name: "Unga wa Ngano Exe Home Baking Flour 2kg", changes: { selling_price: [200, 180], buying_price: [150, 160] } }],
   ["product_added", { name: "Sukari", selling_price: 150, buying_price: 120 }],
@@ -371,6 +396,10 @@ for (const vp of VIEWPORTS) {
   });
   await ctx.route("**/rest/v1/sale_flags*", (route) => route.fulfill({ json: SALE_FLAGS }));
   await ctx.route("**/rest/v1/activity_log*", (route) => route.fulfill({ json: ACTIVITY }));
+  // The provider's admin (0023), with long names, a paused shop and no phone.
+  await ctx.route("**/rest/v1/rpc/admin_list_users*", (route) => route.fulfill({ json: ADMIN_USERS }));
+  await ctx.route("**/rest/v1/rpc/admin_shop_detail*", (route) => route.fulfill({ json: ADMIN_DETAIL }));
+  await ctx.route("**/rest/v1/rpc/admin_list_plans*", (route) => route.fulfill({ json: ADMIN_PLANS }));
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -429,6 +458,8 @@ for (const vp of VIEWPORTS) {
     "/settings",
     "/help",
     "/activity",
+    "/admin",
+    `/admin/client?shop=${ADMIN_DETAIL.shop.id}&user=${ADMIN_USERS[1].user_id}`,
   ]) {
     await page.goto(`${BASE}${route}`, { waitUntil: "networkidle" });
     await page.waitForTimeout(700);

@@ -241,6 +241,17 @@ with checks as (
                     and column_name='phone')
      and exists (select 1 from pg_trigger
                   where tgname = 'users_phone_from_signup' and tgrelid = 'public.users'::regclass)
+
+  union all
+  select '0023_platform_admin', 'admin console, pausing shops, plans groundwork',
+         to_regclass('public.platform_admins') is not null
+     and to_regclass('public.subscriptions') is not null
+     and exists (select 1 from information_schema.columns
+                  where table_schema='public' and table_name='shops'
+                    and column_name='status')
+     and exists (select 1 from pg_proc p
+                   join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='admin_list_users')
 )
 
 select

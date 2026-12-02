@@ -3,6 +3,7 @@
 import { clearLocalData, db, META_KEYS, metaGet, metaSet } from "./db";
 import { ephemeralSupabase, supabase } from "./supabase";
 import { KENYA_PHONE, toKenyaE164 } from "./phone";
+import { isShopPaused } from "./admin";
 import { getStatus, isAuthLoss, kick, MAX_ATTEMPTS, pullAll, retryNow } from "./sync";
 import type { Session, StaffMember, UserRole } from "./types";
 
@@ -101,6 +102,9 @@ async function loadProfile(userId: string, email: string): Promise<Session> {
     .eq("id", userId)
     .single();
 
+  // A paused shop (0023) is refused by the server with its own message. Say
+  // that — not "not linked to a shop", which would send them hunting.
+  if (error && isShopPaused(error.message)) throw new Error(error.message);
   if (error || !data) {
     throw new Error(
       "Your account is not linked to a shop yet. If the owner has just added you, open the confirmation email first — otherwise ask the shop owner to add you.",

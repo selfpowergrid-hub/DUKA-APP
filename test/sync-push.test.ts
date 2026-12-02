@@ -45,7 +45,7 @@ const fakeDocument = {
 };
 Object.assign(globalThis, { document: fakeDocument, window: globalThis });
 
-import { db, META_KEYS, metaSet } from "../src/lib/db";
+import { db, META_KEYS, metaGet, metaSet } from "../src/lib/db";
 import {
   flush,
   getStatus,
@@ -90,6 +90,9 @@ const liveTokens = new Set<string>();
 /** When true the server has revoked every token (but will refresh). */
 let revokeAllTokens = false;
 let refreshAllowed = true;
+/** The provider has paused this shop (0023). */
+let shopPaused = false;
+const PAUSED_MESSAGE = "This shop's account is paused. Contact the provider of Duka Lite to restore it.";
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 let tokenN = 0;
@@ -160,12 +163,25 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     // What the live server says to a caller with no identity: auth.uid() is
     // null, so current_shop_id() is null, so every sync function refuses.
     if (!signedIn) return json({ code: "P0001", message: "no shop for current user" }, 400);
+    const fn = url.pathname.slice("/rest/v1/rpc/".length);
+    if (fn === "my_account_status") {
+      return json(
+        shopPaused
+          ? { shop_status: "paused", paused_reason: "November not paid", is_admin: false, support_phone: "+254700123456" }
+          : { shop_status: "active", paused_reason: null, is_admin: false },
+      );
+    }
+    // A paused shop: the server refuses every request, loudly (0023).
+    if (shopPaused) return json({ code: "P0001", message: PAUSED_MESSAGE, hint: "shop_paused" }, 400);
     const body = init?.body ? JSON.parse(String(init.body)) : {};
     const first = Object.values(body)[0] as { id?: string } | undefined;
     sentIds.push(String(first?.id ?? ""));
     return new Response("null", { status: 200, headers: { "content-type": "application/json" } });
   }
   if (method === "GET") restReads++;
+  if (shopPaused && url.pathname.startsWith("/rest/v1/")) {
+    return json({ code: "P0001", message: PAUSED_MESSAGE, hint: "shop_paused" }, 400);
+  }
   if (url.pathname === "/rest/v1/users" && signedIn) {
     const row = {
       id: SESSION.user_id,
@@ -410,6 +426,45 @@ async function main() {
     "a parked save (a fault the network cannot fix) is not rushed by coming online",
     !!p && p.next_attempt_at > Date.now() + 60_000,
   );
+
+  // =======================================================================
+  // A shop the provider has paused (0023)
+  // =======================================================================
+  await settle();
+  shopPaused = true;
+  const whilePaused = await queueSave();
+  kick();
+  await waitFor(() => getStatus().account?.shop_status === "paused", 5000);
+  await new Promise((r) => setTimeout(r, 300));
+  const pausedEntry = await db.outbox.where("entity_id").equals(whilePaused).first();
+  expect("a save made while the shop is paused is not sent", !sent(whilePaused));
+  expect(
+    "…and is kept, never counted as a failure",
+    !!pausedEntry && pausedEntry.attempts === 0 && !pausedEntry.last_error,
+    JSON.stringify(pausedEntry),
+  );
+  expect(
+    "the app learns it is paused, why, and who to call",
+    getStatus().account?.paused_reason === "November not paid" &&
+      getStatus().account?.support_phone === "+254700123456",
+  );
+  expect(
+    "…and remembers it, so switching the internet off does not unpause the till",
+    (await metaGet<{ shop_status: string }>(META_KEYS.account))?.shop_status === "paused",
+  );
+  const readsWhilePaused = restReads;
+  kick();
+  await new Promise((r) => setTimeout(r, 300));
+  expect(
+    "while paused it does not keep pulling (and so cannot empty the phone)",
+    restReads === readsWhilePaused,
+    `${restReads - readsWhilePaused} reads`,
+  );
+
+  shopPaused = false;
+  kick();
+  expect("resumed, the held save goes through at once", await waitFor(() => sent(whilePaused), 5000));
+  expect("…and the app knows it is active again", getStatus().account?.shop_status === "active");
 
   console.log(failures ? `\n${failures} PUSH CHECK(S) FAILED` : "\nALL PUSH CHECKS PASSED");
   process.exit(failures ? 1 : 0);

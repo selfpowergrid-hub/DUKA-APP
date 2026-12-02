@@ -1,0 +1,572 @@
+"use client";
+
+import { Suspense, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import {
+  listPlans,
+  makeTemporaryPassword,
+  recordPayment,
+  setPassword,
+  setShopStatus,
+  setSubscription,
+  setUserActive,
+  shopDetail,
+  type Plan,
+  type ShopDetail,
+} from "@/lib/admin";
+import { formatDay, money, todayInNairobi } from "@/lib/format";
+import { formatKenyaPhone } from "@/lib/phone";
+import { Button, Field, Input, Notice, Select, Spinner } from "@/components/ui";
+import { StatusBadge } from "@/components/admin-status-badge";
+
+/**
+ * One client (shop) in full, for the provider: who signs in, how they use it,
+ * their plan and payments — and the levers: pause, resume, temporary
+ * password, switch a person off. Every lever is a database function that
+ * checks the caller is a platform admin and records what it did.
+ */
+export default function ClientPage() {
+  return (
+    <Suspense fallback={<div className="p-4 text-muted">Loading…</div>}>
+      <ClientScreen />
+    </Suspense>
+  );
+}
+
+const when = (iso: string | null | undefined) => (iso ? formatDay(iso.slice(0, 10)) : "—");
+
+function ClientScreen() {
+  const params = useSearchParams();
+  const shopId = params.get("shop") ?? "";
+  const focusUser = params.get("user");
+  const [d, setD] = useState<ShopDetail | null>(null);
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [detail, p] = await Promise.all([shopDetail(shopId), listPlans()]);
+      setD(detail);
+      setPlans(p);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load this client");
+    }
+  }, [shopId]);
+  useEffect(() => {
+    const t = setTimeout(load, 0);
+    return () => clearTimeout(t);
+  }, [load]);
+
+  return (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 lg:p-6">
+      <Link href="/admin" className="inline-flex min-h-11 items-center text-sm text-muted hover:text-ink">
+        ← All clients
+      </Link>
+      {error && <Notice>{error}</Notice>}
+      {!d && !error && (
+        <div className="flex justify-center p-8 text-muted">
+          <Spinner />
+        </div>
+      )}
+      {d && (
+        <>
+          <header className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h1 className="text-2xl font-bold lg:text-3xl">{d.shop.name}</h1>
+              <p className="text-muted">
+                Client since {when(d.shop.created_at)} · Plan {d.subscription?.plan_code ?? "—"}
+              </p>
+            </div>
+            <StatusBadge user={{ shop_status: d.shop.status, user_active: true }} />
+          </header>
+
+          <PauseCard d={d} onDone={load} />
+
+          <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+            <div className="flex flex-col gap-4">
+              <People d={d} focusUser={focusUser} onDone={load} />
+              <Usage d={d} />
+            </div>
+            <div className="flex flex-col gap-4">
+              <PlanCard d={d} plans={plans} onDone={load} />
+              <Payments d={d} onDone={load} />
+              <History d={d} />
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Card({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <section className="rounded-2xl border border-line bg-surface p-4 shadow-sm sm:p-5">
+      <h2 className="text-lg font-bold">{title}</h2>
+      {hint && <p className="text-sm text-muted">{hint}</p>}
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
+
+function PauseCard({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
+  const [reason, setReason] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const paused = d.shop.status === "paused";
+
+  async function go(status: "active" | "paused") {
+    setBusy(true);
+    setError(null);
+    try {
+      await setShopStatus(d.shop.id, status, status === "paused" ? reason : null);
+      setConfirm(false);
+      setReason("");
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change it");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section
+      className={`rounded-2xl border-2 p-4 shadow-sm sm:p-5 ${paused ? "border-danger/40 bg-danger-soft" : "border-line bg-surface"}`}
+    >
+      {paused ? (
+        <>
+          <h2 className="text-lg font-bold text-danger">This shop is paused</h2>
+          <p className="mt-1 text-ink">
+            Since {when(d.shop.paused_at)} · Reason: {d.shop.paused_reason ?? "—"}
+          </p>
+          <p className="mt-1 text-sm text-muted">
+            Everyone in it is refused by the server. Their phones keep every unsent sale, and send it the
+            moment you resume.
+          </p>
+          <Button className="mt-3 sm:w-48" disabled={busy} onClick={() => go("active")}>
+            {busy ? <Spinner /> : "Resume the shop"}
+          </Button>
+        </>
+      ) : (
+        <>
+          <h2 className="text-lg font-bold">Pause this shop</h2>
+          <p className="text-sm text-muted">
+            For non-payment. Everyone in the shop is stopped from selling and recording until you resume
+            it. Nothing is deleted, and the shop is shown your reason and your contact details.
+          </p>
+          {!confirm ? (
+            <Button variant="neutral" className="mt-3 sm:w-48" onClick={() => setConfirm(true)}>
+              Pause…
+            </Button>
+          ) : (
+            <div className="mt-3 flex flex-col gap-3">
+              <Field label="Reason (the shop sees this)">
+                <Input
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="December subscription not paid"
+                  maxLength={200}
+                  autoFocus
+                />
+              </Field>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Button variant="danger" disabled={busy || !reason.trim()} onClick={() => go("paused")} className="sm:w-48">
+                  {busy ? <Spinner /> : "Pause the shop"}
+                </Button>
+                <Button variant="ghost" onClick={() => setConfirm(false)} className="sm:w-32">
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      {error && (
+        <div className="mt-3">
+          <Notice>{error}</Notice>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function People({ d, focusUser, onDone }: { d: ShopDetail; focusUser: string | null; onDone: () => void }) {
+  return (
+    <Card
+      title={`People (${d.people.length})`}
+      hint="Passwords are stored scrambled, one way — nobody can see one, you included. You can set a temporary password and tell the person."
+    >
+      <ul className="flex flex-col gap-3">
+        {d.people.map((p) => (
+          <Person key={p.user_id} p={p} focused={p.user_id === focusUser} onDone={onDone} />
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function Person({
+  p,
+  focused,
+  onDone,
+}: {
+  p: ShopDetail["people"][number];
+  focused: boolean;
+  onDone: () => void;
+}) {
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function savePassword() {
+    setBusy(true);
+    setError(null);
+    setMsg(null);
+    try {
+      await setPassword(p.user_id, pw);
+      setMsg(`Done. Tell ${p.full_name || "them"} to sign in with: ${pw}`);
+      setPwOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not set it");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleActive() {
+    setBusy(true);
+    setError(null);
+    try {
+      await setUserActive(p.user_id, !p.is_active);
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change it");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const rows: Array<[string, string]> = [
+    ["Email", p.email ?? "—"],
+    ["Phone", p.phone ? formatKenyaPhone(p.phone) : "Not given"],
+    ["Email confirmed", p.email_confirmed ? "Yes" : "No"],
+    ["Joined", when(p.joined_at)],
+    ["Last sign-in", p.last_sign_in_at ? when(p.last_sign_in_at) : "Never"],
+  ];
+
+  return (
+    <li className={`rounded-xl border p-3 ${focused ? "border-brand bg-brand-soft/40" : "border-line"}`}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-semibold">{p.full_name || p.email}</p>
+          <p className="text-sm text-muted">{p.role === "owner" ? "Owner" : "Cashier"}</p>
+        </div>
+        <span
+          className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${
+            p.is_active ? "bg-panel text-ink" : "bg-warn-soft text-warn"
+          }`}
+        >
+          {p.is_active ? "Can sign in" : "Switched off"}
+        </span>
+      </div>
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-muted">{k}</dt>
+            <dd className="min-w-0 break-words">{v}</dd>
+          </div>
+        ))}
+      </dl>
+
+      {pwOpen ? (
+        <div className="mt-3 flex flex-col gap-2">
+          <Field label="Temporary password" hint="At least 8 characters. Read it to them; they can keep it or ask you to change it.">
+            <Input value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="off" />
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="neutral" onClick={() => setPw(makeTemporaryPassword())}>
+              Suggest one
+            </Button>
+            <Button disabled={busy || pw.length < 8} onClick={savePassword}>
+              {busy ? <Spinner /> : "Set password"}
+            </Button>
+            <Button variant="ghost" onClick={() => setPwOpen(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button
+            variant="neutral"
+            onClick={() => {
+              setPw(makeTemporaryPassword());
+              setPwOpen(true);
+              setMsg(null);
+            }}
+          >
+            Set a temporary password
+          </Button>
+          <Button variant={p.is_active ? "ghost" : "neutral"} disabled={busy} onClick={toggleActive}>
+            {p.is_active ? "Switch off sign-in" : "Switch sign-in back on"}
+          </Button>
+        </div>
+      )}
+      {msg && (
+        <div className="mt-2">
+          <Notice tone="cash">{msg}</Notice>
+        </div>
+      )}
+      {error && (
+        <div className="mt-2">
+          <Notice>{error}</Notice>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function Usage({ d }: { d: ShopDetail }) {
+  const u = d.usage;
+  const tiles: Array<[string, string]> = [
+    ["Products", String(u.products)],
+    ["Customers", String(u.customers)],
+    ["Sales, last 30 days", String(u.sales_30d)],
+    ["Takings, last 30 days", money(Number(u.takings_30d))],
+    ["Sales, all time", String(u.sales_all)],
+    ["Last sale", u.last_sale_at ? when(u.last_sale_at) : "None yet"],
+  ];
+  return (
+    <Card title="How they use it" hint="Counts only — what they sold stays theirs.">
+      <div className="grid grid-cols-2 gap-2">
+        {tiles.map(([k, v]) => (
+          <div key={k} className="rounded-xl bg-panel p-3">
+            <p className="text-xs text-muted">{k}</p>
+            <p className="tabular text-lg font-bold">{v}</p>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+const SUB_STATUSES = [
+  ["active", "Active"],
+  ["trialing", "On trial"],
+  ["past_due", "Payment overdue"],
+  ["cancelled", "Cancelled"],
+] as const;
+
+function PlanCard({ d, plans, onDone }: { d: ShopDetail; plans: Plan[]; onDone: () => void }) {
+  const s = d.subscription;
+  const [plan, setPlan] = useState(s?.plan_code ?? "free");
+  const [status, setStatus] = useState(s?.status ?? "active");
+  const [until, setUntil] = useState(s?.current_period_end ?? "");
+  const [notes, setNotes] = useState(s?.notes ?? "");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    setMsg(null);
+    try {
+      await setSubscription(d.shop.id, plan, status, until || null, notes || null);
+      setMsg("Saved.");
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="Plan" hint="Plans and prices are coming; for now every shop starts on Free.">
+      <form onSubmit={save} className="flex flex-col gap-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Plan">
+            <Select value={plan} onChange={(e) => setPlan(e.target.value)}>
+              {plans.map((p) => (
+                <option key={p.code} value={p.code}>
+                  {p.name}
+                  {p.price_kes > 0 ? ` — KES ${p.price_kes} ${p.billing_period}` : ""}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Status">
+            <Select value={status} onChange={(e) => setStatus(e.target.value)}>
+              {SUB_STATUSES.map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Paid up until" hint="Moves on by itself when you record a payment that covers a date.">
+            <Input type="date" value={until} onChange={(e) => setUntil(e.target.value)} />
+          </Field>
+          <Field label="Notes">
+            <Input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} />
+          </Field>
+        </div>
+        {error && <Notice>{error}</Notice>}
+        {msg && <Notice tone="cash">{msg}</Notice>}
+        <Button type="submit" disabled={busy} className="sm:w-40">
+          {busy ? <Spinner /> : "Save plan"}
+        </Button>
+      </form>
+    </Card>
+  );
+}
+
+function Payments({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [amount, setAmount] = useState("");
+  const [method, setMethod] = useState<"mpesa" | "cash" | "bank" | "other">("mpesa");
+  const [reference, setReference] = useState("");
+  const [paidOn, setPaidOn] = useState(todayInNairobi());
+  const [covers, setCovers] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const n = Number(amount);
+      if (!(n > 0)) throw new Error("Enter the amount paid.");
+      await recordPayment({
+        shopId: d.shop.id,
+        amount: n,
+        method,
+        reference: reference || null,
+        paidOn,
+        coversUntil: covers || null,
+        note: note || null,
+      });
+      setOpen(false);
+      setAmount("");
+      setReference("");
+      setCovers("");
+      setNote("");
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not record it");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="Payments" hint="Recorded by hand for now. M-Pesa can fill this in later.">
+      {d.payments.length === 0 ? (
+        <p className="text-sm text-muted">None recorded yet.</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-line">
+          {d.payments.map((p) => (
+            <li key={p.id} className="flex items-baseline justify-between gap-2 py-2 text-sm">
+              <span className="min-w-0">
+                <span className="font-semibold">{when(p.paid_on)}</span>
+                <span className="text-muted">
+                  {" "}
+                  · {p.method === "mpesa" ? "M-Pesa" : p.method}
+                  {p.reference ? ` ${p.reference}` : ""}
+                  {p.covers_until ? ` · to ${when(p.covers_until)}` : ""}
+                </span>
+              </span>
+              <span className="tabular shrink-0 font-semibold">{money(Number(p.amount))}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!open ? (
+        <Button variant="neutral" className="mt-3 sm:w-48" onClick={() => setOpen(true)}>
+          + Record a payment
+        </Button>
+      ) : (
+        <form onSubmit={save} className="mt-3 flex flex-col gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Amount (KES)">
+              <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+            </Field>
+            <Field label="How">
+              <Select value={method} onChange={(e) => setMethod(e.target.value as typeof method)}>
+                <option value="mpesa">M-Pesa</option>
+                <option value="cash">Cash</option>
+                <option value="bank">Bank</option>
+                <option value="other">Other</option>
+              </Select>
+            </Field>
+            <Field label="Reference" hint="The M-Pesa code, or the bank reference.">
+              <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={60} />
+            </Field>
+            <Field label="Paid on">
+              <Input type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} required />
+            </Field>
+            <Field label="Covers until" hint="Optional. Moves the paid-up date on.">
+              <Input type="date" value={covers} onChange={(e) => setCovers(e.target.value)} />
+            </Field>
+            <Field label="Note">
+              <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />
+            </Field>
+          </div>
+          {error && <Notice>{error}</Notice>}
+          <div className="flex gap-2">
+            <Button type="submit" disabled={busy} className="sm:w-44">
+              {busy ? <Spinner /> : "Record payment"}
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </Card>
+  );
+}
+
+const ACTION_WORDS: Record<string, string> = {
+  shop_paused: "Paused the shop",
+  shop_resumed: "Resumed the shop",
+  subscription_changed: "Changed the plan",
+  payment_recorded: "Recorded a payment",
+  password_set: "Set a temporary password",
+  user_disabled: "Switched off a person's sign-in",
+  user_enabled: "Switched a person's sign-in back on",
+};
+
+function History({ d }: { d: ShopDetail }) {
+  return (
+    <Card title="Admin history" hint="Every action taken on this client. Nobody can change it.">
+      {d.history.length === 0 ? (
+        <p className="text-sm text-muted">Nothing yet.</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-line text-sm">
+          {d.history.map((h, i) => (
+            <li key={i} className="py-2">
+              <span className="font-semibold">{ACTION_WORDS[h.action] ?? h.action}</span>
+              <span className="text-muted">
+                {" "}
+                · {when(h.at)}
+                {h.actor ? ` · by ${h.actor}` : ""}
+                {typeof h.detail?.reason === "string" ? ` · “${h.detail.reason}”` : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
