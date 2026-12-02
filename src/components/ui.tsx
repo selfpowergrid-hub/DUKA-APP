@@ -64,6 +64,14 @@ export function Button({
  * the owner expects. The alternative it replaces was eighteen chips wrapping
  * over three rows.
  */
+/**
+ * How every text field looks: a soft fill with a firm edge, white with the
+ * brand ring once focused. One string so a raw <input> or <textarea> elsewhere
+ * can match `Input` exactly rather than drift.
+ */
+export const FIELD =
+  "rounded-xl border border-field-line bg-field text-base text-ink placeholder:text-muted outline-none transition-colors duration-150 hover:border-muted/60 focus:border-brand focus:bg-surface focus:ring-2 focus:ring-brand/25 disabled:opacity-60";
+
 export function Select({
   className = "",
   children,
@@ -72,7 +80,7 @@ export function Select({
   return (
     <select
       {...props}
-      className={`min-h-12 w-full appearance-none rounded-xl border border-line bg-surface bg-[length:1.25rem] bg-[right_0.75rem_center] bg-no-repeat px-4 py-2 pr-10 text-base text-ink outline-none focus:border-brand ${className}`}
+      className={`min-h-12 w-full appearance-none bg-[length:1.25rem] bg-[right_0.75rem_center] bg-no-repeat px-4 py-2 pr-10 ${FIELD} ${className}`}
       style={{
         // Inline so it needs no asset and no external request — the app must
         // render identically with the radio off.
@@ -108,7 +116,7 @@ export function Input({ className = "", ...props }: InputHTMLAttributes<HTMLInpu
   return (
     <input
       {...props}
-      className={`min-h-12 w-full rounded-xl border border-line bg-surface px-4 text-base text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/25 ${className}`}
+      className={`min-h-12 w-full px-4 ${FIELD} ${className}`}
     />
   );
 }

@@ -20,8 +20,9 @@ import { DEFAULT_TEMPLATE, shareText, TEMPLATE_TOKENS } from "@/lib/remind";
 import Link from "next/link";
 import { InstallButton } from "@/components/install-button";
 import { StaffManagement } from "@/components/staff-management";
+import { YourDetails } from "@/components/your-details";
 import { useSession } from "@/components/session-provider";
-import { Button, Notice } from "@/components/ui";
+import { Button, FIELD, Notice } from "@/components/ui";
 import { SectionTabs, type SectionTab } from "@/components/section-tabs";
 import type { OutboxKind } from "@/lib/types";
 
@@ -155,15 +156,8 @@ function SettingsScreen() {
 
       {tab === "profile" && (
         <>
-        <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
-          <p className="text-sm text-muted">Shop</p>
-          <p className="text-lg font-bold">{session?.shop_name}</p>
-          <p className="mt-2 text-sm text-muted">Signed in as</p>
-          <p className="font-semibold">
-            {session?.full_name ?? session?.email}{" "}
-            <span className="font-normal text-muted">({session?.role})</span>
-          </p>
-        </div>
+          {/* Keyed on who is signed in, so the form starts from their saved values. */}
+          <YourDetails key={session?.user_id ?? "none"} />
         {msg && <Notice tone="cash">{msg}</Notice>}
         {error && <Notice>{error}</Notice>}
 
@@ -196,7 +190,7 @@ function SettingsScreen() {
               setTemplate(e.target.value);
               setTemplateSaved(false);
             }}
-            className="w-full rounded-xl border-2 border-line bg-surface px-4 py-3 text-base outline-none focus:border-brand"
+            className={`w-full px-4 py-3 ${FIELD}`}
           />
           <p className="text-sm text-muted">
             {TEMPLATE_TOKENS.map((t) => `${t.token} = ${t.means}`).join(" · ")}

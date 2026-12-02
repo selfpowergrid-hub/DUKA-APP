@@ -142,6 +142,15 @@ for (const [a, b] of pairs) {
   check(`${a} vs ${b} (deuter)`, d > 20, `dE ${d.toFixed(1)}`);
 }
 
+console.log("\n— form fields —");
+ratio("typed text in a field", "ink", "field", 7);
+ratio("placeholder and hints in a field", "muted", "field", 4.5);
+{
+  const r = contrast(T["field-line"], T.surface);
+  const c = contrast(T["field-line"], T.line);
+  check("a field's edge is stronger than a card's border", r > contrast(T.line, T.surface) && c > 1, `${r.toFixed(2)}:1 on white`);
+}
+
 // ------------------------------------------------------------- the frame ---
 // The evergreen chrome (globals.css explains it). Readable on its own, far
 // from cash for normal vision — and, because no dark green survives

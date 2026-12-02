@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, META_KEYS } from "@/lib/db";
 import { dayTotals, saveCashCount } from "@/lib/store";
-import { Button, Input, Money, Notice, PaymentTag } from "@/components/ui";
+import { Button, FIELD, Input, Money, Notice, PaymentTag } from "@/components/ui";
 import { ReportHeader } from "@/components/report-header";
 import { RefundSheet } from "@/components/refund-sheet";
 import Link from "next/link";
@@ -195,7 +195,7 @@ export default function ClosingPage() {
               setDate(e.target.value || todayInNairobi());
               setError(null);
             }}
-            className="no-print min-h-12 rounded-xl border border-line bg-surface px-4 text-base"
+            className={`no-print min-h-12 px-4 ${FIELD}`}
           />
         </div>
       </div>

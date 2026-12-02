@@ -301,6 +301,13 @@ async function main() {
     "the cashier cannot add a product",
     !ok(await rest(cashier.token, "POST", "products", { id: randomUUID(), shop_id: shopA, name: "ZZ cashier product", unit: "pc", buying_price: 1, selling_price: 1, low_stock_threshold: 0, is_active: true })),
   );
+  // What Settings → Your details does. 0021 must leave exactly this open.
+  const renamed = await rest(cashier.token, "PATCH", `users?id=eq.${cashier.id}`, { full_name: "Test Cashier A" });
+  expect("the cashier CAN change their own name (Your details)", rows(renamed) === 1, msg(renamed));
+  const shopRenamed = await rest(ownerA.token, "PATCH", `shops?id=eq.${shopA}`, { name: "ZZ Security Test A" });
+  expect("the owner CAN rename their own shop (Your details)", rows(shopRenamed) === 1, msg(shopRenamed));
+  const cashierShop = await rest(cashier.token, "PATCH", `shops?id=eq.${shopA}`, { name: "pwned" });
+  expect("the cashier cannot rename the shop", blocked(cashierShop));
   expect("the cashier cannot make themselves owner", blocked(await rest(cashier.token, "PATCH", `users?id=eq.${cashier.id}`, { role: "owner" })));
   expect("the cashier cannot move to another shop", blocked(await rest(cashier.token, "PATCH", `users?id=eq.${cashier.id}`, { shop_id: shopB })));
   expect("the cashier cannot re-activate or deactivate anyone", blocked(await rest(cashier.token, "PATCH", `users?id=eq.${ownerA.id}`, { is_active: false })));

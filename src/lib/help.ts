@@ -432,6 +432,14 @@ export const HELP: HelpSection[] = [
         keywords: "attendant staff employee worker add user invite cashier confirm email",
       },
       {
+        q: "Changing my name, or the shop's name",
+        a: [
+          "Settings → Your details. Change it, then Save — or Undo changes to put it back. It needs the internet.",
+          "Your name is on every sale and count you make. Only the owner can rename the shop; cashiers' phones show the new name the next time they sign in.",
+        ],
+        keywords: "name rename shop profile my details account change spelling",
+      },
+      {
         q: "Removing someone who no longer works here",
         a: [
           "Settings → Staff, then Remove next to their name. They lose access straight away, even on a phone that is still signed in. Everything they recorded stays, under their name.",

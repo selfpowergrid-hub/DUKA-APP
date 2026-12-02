@@ -127,6 +127,64 @@ async function loadProfile(userId: string, email: string): Promise<Session> {
  * the cached one, and must never be sent as someone else) and an account that
  * is no longer part of the same shop.
  */
+/**
+ * Your own name, and — owners only — the shop's.
+ *
+ * Online only, on purpose: a name is read by other phones and printed on
+ * reports, so it is written to the server first and only then to this
+ * device. The database allows a user exactly this one column of their own
+ * row (0021); the shop name is owner-only by its policy.
+ */
+export async function updateMyDetails(args: { fullName: string; shopName?: string }): Promise<Session> {
+  const session = await cachedSession();
+  if (!session) throw new Error("Not signed in on this device.");
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    throw new Error("Saving your details needs the internet. Connect and try again.");
+  }
+
+  const name = args.fullName.trim().replace(/\s+/g, " ");
+  if (!name) throw new Error("Enter your name.");
+  if (name.length > 80) throw new Error("That name is too long — 80 characters at most.");
+
+  const sb = supabase();
+  if (name !== (session.full_name ?? "")) {
+    const { data, error } = await sb
+      .from("users")
+      .update({ full_name: name })
+      .eq("id", session.user_id)
+      .select("id");
+    if (error) throw new Error(friendlyAuthError(error.message));
+    if (!data || data.length === 0) {
+      throw new Error("The server did not accept the change. Sign in again and retry.");
+    }
+  }
+
+  let shopName = session.shop_name;
+  if (args.shopName !== undefined && session.role === "owner") {
+    const s = args.shopName.trim().replace(/\s+/g, " ");
+    if (!s) throw new Error("Enter the shop's name.");
+    if (s.length > 120) throw new Error("That shop name is too long — 120 characters at most.");
+    if (s !== session.shop_name) {
+      const { data, error } = await sb
+        .from("shops")
+        .update({ name: s })
+        .eq("id", session.shop_id)
+        .select("id");
+      if (error) throw new Error(friendlyAuthError(error.message));
+      if (!data || data.length === 0) {
+        throw new Error("The server did not accept the shop name. Sign in again and retry.");
+      }
+    }
+    shopName = s;
+  }
+
+  const next: Session = { ...session, full_name: name, shop_name: shopName };
+  await metaSet(META_KEYS.session, next);
+  // So this phone's reports and "Selling today" show the new name at once.
+  await db.staff.update(session.user_id, { full_name: name }).catch(() => {});
+  return next;
+}
+
 export async function reauthenticate(password: string): Promise<Session> {
   const cached = await cachedSession();
   if (!cached) throw new Error("Not signed in on this device.");

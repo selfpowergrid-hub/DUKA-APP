@@ -76,6 +76,14 @@
    * tokens outside the frame's own files. There is deliberately no light
    * frame tint: a pale evergreen is all but identical to cash-soft (dE 2.4).
    */
+  /*
+   * Form fields — a soft fill, like the reference design, with an edge a
+   * shade stronger than a card border so a field still reads as a field in
+   * daylight. A focused field turns white with the brand ring.
+   */
+  --color-field: #f5f3ed;
+  --color-field-line: #d6d0c2;
+
   --color-frame: #10302e;
   --color-frame-raised: #1c4541; /* hover and pressed, on the frame */
   --color-on-frame: #faf9f5; /* ivory text on the frame */

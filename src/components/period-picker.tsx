@@ -10,7 +10,7 @@ import {
   type Period,
 } from "@/lib/reports";
 import { formatDay, todayInNairobi } from "@/lib/format";
-import { Button, Notice } from "@/components/ui";
+import { Button, FIELD, Notice } from "@/components/ui";
 import type { HistoryStatus } from "@/hooks/use-period";
 
 /**
@@ -112,7 +112,7 @@ export function PeriodPicker({
                   onChange(calendarMonth(e.target.value));
                 }
               }}
-              className="min-h-12 rounded-xl border border-line bg-surface px-4 text-base"
+              className={`min-h-12 px-4 ${FIELD}`}
             />
           </label>
           <div className="flex flex-col gap-1">
@@ -125,7 +125,7 @@ export function PeriodPicker({
                   value={from}
                   max={today}
                   onChange={(e) => setFrom(e.target.value)}
-                  className="min-h-12 rounded-xl border border-line bg-surface px-3 text-base"
+                  className={`min-h-12 px-3 ${FIELD}`}
                 />
               </label>
               <label className="flex min-w-36 flex-1 flex-col gap-1">
@@ -135,7 +135,7 @@ export function PeriodPicker({
                   value={to}
                   max={today}
                   onChange={(e) => setTo(e.target.value)}
-                  className="min-h-12 rounded-xl border border-line bg-surface px-3 text-base"
+                  className={`min-h-12 px-3 ${FIELD}`}
                 />
               </label>
               <Button type="button" onClick={applyRange} className="min-w-28">
