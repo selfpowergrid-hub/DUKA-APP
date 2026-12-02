@@ -45,6 +45,7 @@ const MIGRATIONS = [
   "0021_column_permissions.sql",
   "0022_user_phone.sql",
   "0023_platform_admin.sql",
+  "0024_admin_every_account.sql",
 ];
 
 const db = new PGlite();

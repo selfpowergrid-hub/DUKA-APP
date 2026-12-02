@@ -165,6 +165,18 @@ const ADMIN_DETAIL = {
   history: [{ action: "shop_paused", at: flagAt, detail: { reason: "December subscription not paid" }, actor: "Provider" },
     { action: "payment_recorded", at: flagAt, detail: {}, actor: "Provider" }],
 };
+// An account in no shop (0024): an invited cashier who has not confirmed.
+const ADMIN_NOSHOP = {
+  user_id: "00000000-0000-4000-8000-0000000ad1ff", full_name: "Wanjiku Kamau", email: "wanjiku.not.confirmed.yet@example.co.ke",
+  phone: "+254722222222", role: null, user_active: false, joined_at: flagAt, last_sign_in_at: null, email_confirmed: false,
+  shop_id: null, shop_name: null, shop_status: null, plan_code: null, sub_status: null, period_end: null,
+};
+ADMIN_USERS.push(ADMIN_NOSHOP);
+const ADMIN_PERSON = {
+  user_id: ADMIN_NOSHOP.user_id, email: ADMIN_NOSHOP.email, full_name: ADMIN_NOSHOP.full_name, phone: ADMIN_NOSHOP.phone,
+  shop_name_given: null, created_at: flagAt, last_sign_in_at: null, email_confirmed: false, shop_id: null, role: null,
+  is_active: null, invited_by: "Duka ya Mama Njeri",
+};
 const ADMIN_PLANS = [{ code: "free", name: "Free (before plans launch)", price_kes: 0, billing_period: "free", trial_days: 0, max_staff: null, max_products: null, is_active: true }];
 
 const ACTIVITY = [
@@ -400,6 +412,7 @@ for (const vp of VIEWPORTS) {
   await ctx.route("**/rest/v1/rpc/admin_list_users*", (route) => route.fulfill({ json: ADMIN_USERS }));
   await ctx.route("**/rest/v1/rpc/admin_shop_detail*", (route) => route.fulfill({ json: ADMIN_DETAIL }));
   await ctx.route("**/rest/v1/rpc/admin_list_plans*", (route) => route.fulfill({ json: ADMIN_PLANS }));
+  await ctx.route("**/rest/v1/rpc/admin_person_detail*", (route) => route.fulfill({ json: ADMIN_PERSON }));
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -460,6 +473,7 @@ for (const vp of VIEWPORTS) {
     "/activity",
     "/admin",
     `/admin/client?shop=${ADMIN_DETAIL.shop.id}&user=${ADMIN_USERS[1].user_id}`,
+    `/admin/client?user=${ADMIN_NOSHOP.user_id}`,
   ]) {
     await page.goto(`${BASE}${route}`, { waitUntil: "networkidle" });
     await page.waitForTimeout(700);

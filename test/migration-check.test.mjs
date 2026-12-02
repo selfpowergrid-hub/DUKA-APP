@@ -44,6 +44,7 @@ const ALL = [
   "0021_column_permissions.sql",
   "0022_user_phone.sql",
   "0023_platform_admin.sql",
+  "0024_admin_every_account.sql",
 ];
 const CHECK = readFileSync(pjoin(HERE, "..", "supabase", "check_migrations.sql"), "utf8");
 
@@ -144,7 +145,7 @@ expect(
       "0013_expenses,0014_dispensing_records,0015_staff_management," +
       "0016_suppliers_and_purchases,0017a_supplier_return_enum,0017b_supplier_credit_notes," +
       "0018_security_hardening,0019_confirm_staff_email,0020_activity_log," +
-      "0021_column_permissions,0022_user_phone,0023_platform_admin",
+      "0021_column_permissions,0022_user_phone,0023_platform_admin,0024_admin_every_account",
   missing.join(",") || "(none flagged)",
 );
 

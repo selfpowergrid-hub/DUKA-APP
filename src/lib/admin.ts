@@ -30,14 +30,15 @@ export type AdminUser = {
   full_name: string | null;
   email: string | null;
   phone: string | null;
-  role: "owner" | "attendant";
+  /** Null for an account in no shop (an unconfirmed invite, say) — 0024. */
+  role: "owner" | "attendant" | null;
   user_active: boolean;
   joined_at: string;
   last_sign_in_at: string | null;
   email_confirmed: boolean;
-  shop_id: string;
-  shop_name: string;
-  shop_status: "active" | "paused";
+  shop_id: string | null;
+  shop_name: string | null;
+  shop_status: "active" | "paused" | null;
   plan_code: string | null;
   sub_status: string | null;
   period_end: string | null;
@@ -113,6 +114,23 @@ export const myAccountStatus = () => call<AccountStatus | null>("my_account_stat
 export const listUsers = () => call<AdminUser[]>("admin_list_users");
 export const shopDetail = (shopId: string) => call<ShopDetail>("admin_shop_detail", { p_shop: shopId });
 export const listPlans = () => call<Plan[]>("admin_list_plans");
+
+/** One account, whether or not it is in a shop (0024). */
+export type PersonDetail = {
+  user_id: string;
+  email: string | null;
+  full_name: string | null;
+  phone: string | null;
+  shop_name_given: string | null;
+  created_at: string | null;
+  last_sign_in_at: string | null;
+  email_confirmed: boolean;
+  shop_id: string | null;
+  role: string | null;
+  is_active: boolean | null;
+  invited_by: string | null;
+};
+export const personDetail = (userId: string) => call<PersonDetail>("admin_person_detail", { p_user: userId });
 export const getSettings = () => call<Record<string, string | null>>("admin_get_settings");
 
 export const setShopStatus = (shopId: string, status: "active" | "paused", reason: string | null) =>

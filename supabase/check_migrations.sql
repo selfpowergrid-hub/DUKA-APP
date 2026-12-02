@@ -252,6 +252,12 @@ with checks as (
      and exists (select 1 from pg_proc p
                    join pg_namespace n on n.oid = p.pronamespace
                   where n.nspname='public' and p.proname='admin_list_users')
+
+  union all
+  select '0024_admin_every_account', 'admin list shows every sign-in, shop or not',
+         exists (select 1 from pg_proc p
+                   join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='admin_person_detail')
 )
 
 select

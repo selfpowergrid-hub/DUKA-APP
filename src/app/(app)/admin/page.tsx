@@ -34,7 +34,7 @@ export default function AdminPage() {
   );
 }
 
-type Filter = "all" | "active" | "paused" | "off" | "owners";
+type Filter = "all" | "active" | "paused" | "off" | "owners" | "noshop";
 
 function AdminScreen() {
   const params = useSearchParams();
@@ -96,6 +96,7 @@ function People() {
   const shops = useMemo(() => {
     const map = new Map<string, { status: string; created: string }>();
     for (const u of users ?? []) {
+      if (!u.shop_id || !u.shop_status) continue;
       const prev = map.get(u.shop_id);
       if (!prev || u.joined_at < prev.created) map.set(u.shop_id, { status: u.shop_status, created: u.joined_at });
     }
@@ -108,13 +109,14 @@ function People() {
     return (users ?? []).filter((u) => {
       if (filter === "active" && !(u.shop_status === "active" && u.user_active)) return false;
       if (filter === "paused" && u.shop_status !== "paused") return false;
-      if (filter === "off" && u.user_active) return false;
+      if (filter === "off" && (u.user_active || !u.shop_id)) return false;
+      if (filter === "noshop" && u.shop_id) return false;
       if (filter === "owners" && u.role !== "owner") return false;
       if (!q) return true;
       return (
         (u.full_name ?? "").toLowerCase().includes(q) ||
         (u.email ?? "").toLowerCase().includes(q) ||
-        u.shop_name.toLowerCase().includes(q) ||
+        (u.shop_name ?? "").toLowerCase().includes(q) ||
         (digits.length >= 3 && (u.phone ?? "").includes(digits.replace(/^0/, "")))
       );
     });
@@ -143,7 +145,7 @@ function People() {
     { label: "Clients (shops)", value: shops.length },
     { label: "Active", value: shops.filter((s) => s.status === "active").length },
     { label: "Paused", value: shops.filter((s) => s.status === "paused").length, alert: true },
-    { label: "People", value: users.length },
+    { label: "Accounts", value: users.length },
     { label: "New this month", value: shops.filter((s) => s.created >= monthAgo).length },
   ];
   const FILTERS: Array<[Filter, string]> = [
@@ -152,6 +154,7 @@ function People() {
     ["paused", "Paused shops"],
     ["off", "Switched off"],
     ["owners", "Owners only"],
+    ["noshop", "No shop yet"],
   ];
 
   return (
@@ -187,7 +190,7 @@ function People() {
       </ActionBar>
 
       <p className="text-sm text-muted">
-        {rows.length} of {users.length} people · tap anyone to open their shop
+        {rows.length} of {users.length} accounts · tap anyone to open their shop
       </p>
 
       {/* Wide screens: a table. Phones: one card per person. */}
@@ -209,16 +212,16 @@ function People() {
               <tr key={u.user_id} className="transition-colors hover:bg-panel/60">
                 <td className="px-4 py-1">
                   <Link
-                    href={`/admin/client?shop=${u.shop_id}&user=${u.user_id}`}
+                    href={linkFor(u)}
                     className="flex min-h-11 flex-col justify-center hover:underline"
                   >
                     <span className="font-semibold">{u.full_name || "—"}</span>
-                    <span className="block text-xs text-muted">{u.role === "owner" ? "Owner" : "Cashier"}</span>
+                    <span className="block text-xs text-muted">{roleWord(u.role)}</span>
                   </Link>
                 </td>
                 <td className="px-4 py-3 break-all">{u.email}</td>
                 <td className="tabular px-4 py-3 whitespace-nowrap">{u.phone ? formatKenyaPhone(u.phone) : "—"}</td>
-                <td className="px-4 py-3">{u.shop_name}</td>
+                <td className="px-4 py-3">{u.shop_name ?? <span className="text-muted">No shop yet</span>}</td>
                 <td className="px-4 py-3">
                   <StatusBadge user={u} />
                 </td>
@@ -236,7 +239,7 @@ function People() {
         {rows.map((u) => (
           <li key={u.user_id}>
             <Link
-              href={`/admin/client?shop=${u.shop_id}&user=${u.user_id}`}
+              href={linkFor(u)}
               className="flex flex-col gap-1 rounded-2xl border border-line bg-surface p-4 shadow-sm"
             >
               <span className="flex items-start justify-between gap-2">
@@ -247,7 +250,7 @@ function People() {
                 <StatusBadge user={u} />
               </span>
               <span className="text-sm text-muted">
-                {u.shop_name} · {u.role === "owner" ? "Owner" : "Cashier"}
+                {u.shop_name ?? "No shop yet"} · {roleWord(u.role)}
                 {u.phone ? ` · ${formatKenyaPhone(u.phone)}` : ""}
               </span>
             </Link>
@@ -256,6 +259,15 @@ function People() {
       </ul>
     </>
   );
+}
+
+/** Where a row opens: its shop, or — for an account in no shop — the person. */
+function linkFor(u: AdminUser) {
+  return u.shop_id ? `/admin/client?shop=${u.shop_id}&user=${u.user_id}` : `/admin/client?user=${u.user_id}`;
+}
+
+function roleWord(role: AdminUser["role"]) {
+  return role === "owner" ? "Owner" : role === "attendant" ? "Cashier" : "Not in a shop";
 }
 
 function ProviderSettings() {

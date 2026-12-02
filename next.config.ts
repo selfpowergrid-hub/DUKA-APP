@@ -61,6 +61,9 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
+  // People type /Admin. That is handled by app/not-found.tsx, NOT here: Next
+  // matches redirect sources case-INsensitively, so a "/Admin" rule also
+  // matches "/admin" and redirects it to itself forever.
 };
 
 export default nextConfig;

@@ -90,6 +90,9 @@ const cashierA = await signUp("kamau@a.ke", {});
 await q("update auth.users set email_confirmed_at = now() where id = $1", [cashierA]);
 const provider = await signUp("me@provider.ke", { shop_name: "Provider's own duka", full_name: "Provider" });
 await q("insert into public.platform_admins (user_id) values ($1)", [provider]);
+// An account with no shop: invited, signed up, never confirmed (0019).
+await as(ownerA, () => q("select public.create_attendant('wanjiku@a.ke', 'Wanjiku')"));
+const noShop = await signUp("wanjiku@a.ke", { full_name: "Wanjiku", phone: "+254722222222" });
 await q(
   `insert into public.products (id, shop_id, name, unit, buying_price, selling_price)
    values ('00000000-0000-4000-8000-0000000000a1', $1, 'Unga', 'pc', 100, 150)`,
@@ -111,6 +114,7 @@ const ADMIN_CALLS = {
   admin_set_user_active: `select public.admin_set_user_active('${ownerB}', false)`,
   admin_set_password: `select public.admin_set_password('${ownerB}', 'hijacked-password')`,
   admin_list_plans: "select * from public.admin_list_plans()",
+  admin_person_detail: `select public.admin_person_detail('${ownerB}')`,
   admin_get_settings: "select public.admin_get_settings()",
   admin_set_setting: "select public.admin_set_setting('support_phone', '+254700000000')",
 };
@@ -137,12 +141,32 @@ expect(
 // 2. Everyone in one list; one client in full
 // =========================================================================
 const everyone = (await as(provider, () => q("select * from public.admin_list_users()"))).rows;
+const inShops = everyone.filter((u) => u.shop_id);
 expect(
   "the admin sees every person in every shop, with their shop and plan",
-  everyone.length === 4 &&
-    everyone.some((u) => u.email === "kamau@a.ke" && u.shop_name === "Duka A" && u.role === "attendant") &&
-    everyone.every((u) => u.plan_code === "free" && u.shop_status === "active"),
+  inShops.length === 4 &&
+    inShops.some((u) => u.email === "kamau@a.ke" && u.shop_name === "Duka A" && u.role === "attendant") &&
+    inShops.every((u) => u.plan_code === "free" && u.shop_status === "active"),
   JSON.stringify(everyone.map((u) => [u.email, u.shop_name, u.role, u.plan_code])),
+);
+const unattached = everyone.find((u) => u.email === "wanjiku@a.ke");
+expect(
+  "…and EVERY account that can sign in, even one in no shop yet (0024)",
+  everyone.length === (await q("select count(*)::int n from auth.users")).rows[0].n &&
+    !!unattached && unattached.shop_id === null && unattached.full_name === "Wanjiku" &&
+    unattached.phone === "+254722222222" && unattached.email_confirmed === false,
+  JSON.stringify(unattached),
+);
+const person = (await as(provider, () => q("select public.admin_person_detail($1) d", [noShop]))).rows[0].d;
+expect(
+  "an account with no shop has its own page: who invited them, whether they confirmed",
+  person.email === "wanjiku@a.ke" && person.shop_id === null && person.invited_by === "Duka A" && person.email_confirmed === false,
+  JSON.stringify(person),
+);
+await as(provider, () => q("select public.admin_set_password($1, 'Wanjiku-2026')", [noShop]));
+expect(
+  "…and can be given a temporary password too",
+  (await q("select encrypted_password = extensions.crypt('Wanjiku-2026', encrypted_password) ok from auth.users where id=$1", [noShop])).rows[0].ok === true,
 );
 expect(
   "…including the phone given at sign-up",
@@ -274,7 +298,7 @@ const pw = (await q(
 expect("the new password works, checked the way Supabase checks one (bcrypt)", pw.ok && pw.bcrypt, JSON.stringify(pw));
 expect("…and is stored scrambled, never readable", pw.hidden);
 const pwAudit = (await q("select detail::text d from public.platform_audit where action = 'password_set'")).rows;
-expect("setting it is recorded, but never what it was set to", pwAudit.length === 1 && !pwAudit[0].d.includes("Temp-Pass"));
+expect("setting it is recorded, but never what it was set to", pwAudit.length === 2 && !pwAudit[0].d.includes("Temp-Pass"));
 
 await as(provider, () => q(`select public.admin_set_user_active($1, false)`, [ownerB]));
 expect(

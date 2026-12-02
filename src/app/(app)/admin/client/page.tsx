@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   listPlans,
+  personDetail,
   makeTemporaryPassword,
   recordPayment,
   setPassword,
@@ -12,6 +13,7 @@ import {
   setSubscription,
   setUserActive,
   shopDetail,
+  type PersonDetail,
   type Plan,
   type ShopDetail,
 } from "@/lib/admin";
@@ -29,12 +31,127 @@ import { StatusBadge } from "@/components/admin-status-badge";
 export default function ClientPage() {
   return (
     <Suspense fallback={<div className="p-4 text-muted">Loading…</div>}>
-      <ClientScreen />
+      <Chooser />
     </Suspense>
   );
 }
 
 const when = (iso: string | null | undefined) => (iso ? formatDay(iso.slice(0, 10)) : "—");
+
+/** A shop opens as a client; an account in no shop (0024) opens as a person. */
+function Chooser() {
+  const params = useSearchParams();
+  const shop = params.get("shop");
+  const user = params.get("user");
+  if (!shop && user) return <PersonScreen userId={user} />;
+  return <ClientScreen />;
+}
+
+function PersonScreen({ userId }: { userId: string }) {
+  const [p, setP] = useState<PersonDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const t = setTimeout(async () => {
+      try {
+        setP(await personDetail(userId));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not load this account");
+      }
+    }, 0);
+    return () => clearTimeout(t);
+  }, [userId]);
+
+  async function savePassword() {
+    setBusy(true);
+    setError(null);
+    setMsg(null);
+    try {
+      await setPassword(userId, pw);
+      setMsg(`Done. Tell them to sign in with: ${pw}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not set it");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const rows: Array<[string, string]> = p
+    ? [
+        ["Email", p.email ?? "—"],
+        ["Phone", p.phone ? formatKenyaPhone(p.phone) : "Not given"],
+        ["Email confirmed", p.email_confirmed ? "Yes" : "No — they have not opened the confirmation email"],
+        ["Invited by", p.invited_by ?? "—"],
+        ["Shop name given at sign-up", p.shop_name_given ?? "—"],
+        ["Account made", when(p.created_at)],
+        ["Last sign-in", p.last_sign_in_at ? when(p.last_sign_in_at) : "Never"],
+      ]
+    : [];
+
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 lg:p-6">
+      <Link href="/admin" className="inline-flex min-h-11 items-center text-sm text-muted hover:text-ink">
+        ← All clients
+      </Link>
+      {error && <Notice>{error}</Notice>}
+      {!p && !error && (
+        <div className="flex justify-center p-8 text-muted">
+          <Spinner />
+        </div>
+      )}
+      {p && (
+        <>
+          <header className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h1 className="text-2xl font-bold lg:text-3xl">{p.full_name || p.email}</h1>
+              <p className="text-muted">An account that is not in any shop yet.</p>
+            </div>
+            <StatusBadge user={{ shop_status: null, user_active: false }} />
+          </header>
+          <Card
+            title="Why no shop?"
+            hint={
+              p.invited_by
+                ? `${p.invited_by} invited them, and they signed up — but they have not confirmed their email, so they have not joined yet.`
+                : "They have an account but belong to no shop — an invitation that was cancelled, or a sign-up that did not finish."
+            }
+          >
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+              {rows.map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="text-muted">{k}</dt>
+                  <dd className="min-w-0 break-words">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </Card>
+          <Card
+            title="Temporary password"
+            hint="Passwords are stored scrambled, one way — nobody can see one. Set a temporary one and tell them."
+          >
+            <div className="flex flex-col gap-2">
+              <Field label="Temporary password" hint="At least 8 characters.">
+                <Input value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="off" />
+              </Field>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="neutral" onClick={() => setPw(makeTemporaryPassword())}>
+                  Suggest one
+                </Button>
+                <Button disabled={busy || pw.length < 8} onClick={savePassword}>
+                  {busy ? <Spinner /> : "Set password"}
+                </Button>
+              </div>
+              {msg && <Notice tone="cash">{msg}</Notice>}
+            </div>
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}
 
 function ClientScreen() {
   const params = useSearchParams();
