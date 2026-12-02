@@ -63,6 +63,24 @@
   --color-danger-soft: #f9e8ed;
   --color-warn: #7a5210;
   --color-warn-soft: #f5eddc;
+
+  /*
+   * Frame — deep evergreen. The app's chrome only: the desktop sidebar, the
+   * phone's top bar, and the active-tab pill. NEVER a button, badge, amount or
+   * tint inside the content, because green there means cash.
+   *
+   * Why that rule and not a colour: for normal vision this sits far from cash
+   * (dE ~37, cooler and much darker), but under deuteranopia no dark green can
+   * be told from cash by colour alone (dE ~13 at best). So the separation is
+   * WHERE it may appear, and `test:contrast` enforces that by refusing these
+   * tokens outside the frame's own files. There is deliberately no light
+   * frame tint: a pale evergreen is all but identical to cash-soft (dE 2.4).
+   */
+  --color-frame: #10302e;
+  --color-frame-raised: #1c4541; /* hover and pressed, on the frame */
+  --color-on-frame: #faf9f5; /* ivory text on the frame */
+  --color-on-frame-muted: #a8c2b8;
+  --color-frame-gold: #e8c66d; /* the role badge — decorative, on the frame only */
 }
 
 :root {

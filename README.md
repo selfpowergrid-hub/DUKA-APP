@@ -1101,8 +1101,9 @@ a `kg` product could not be sold in fractions at all.
 
 ## Colour
 
-The chrome is Claude's palette — ivory ground (`#FAF9F5`), warm slate text (`#1F1E1D`), an
-`#F0EEE6` rail, and terracotta for primary actions. Every token lives in `globals.css`; nothing
+The page is Claude's palette — ivory ground (`#FAF9F5`), warm slate text (`#1F1E1D`), `#F0EEE6`
+insets, and terracotta for primary actions — set in a deep evergreen **frame** (`#10302E`): the
+desktop sidebar, the phone's top bar, and the active-tab pill. Every token lives in `globals.css`; nothing
 in the app hardcodes a colour.
 
 The money colours are deliberately **not** from that palette, and could not be. This app's
@@ -1115,6 +1116,19 @@ red-orange error is exactly the ambiguity a reconciliation screen cannot afford.
 scored **dE 20.5** against the accent under simulated deuteranopia (red-green colour blindness,
 ~8% of men — and cash-green vs danger-red is precisely the pair that collapses under it). Danger
 moved to a deep claret at **dE 29.7**, still 8.9:1 against white.
+
+**The frame is green, and green means cash** — so it is held to a rule about *where*, not only
+what colour. For normal vision it is far from cash (**dE 36.6**: much darker and cooler). Under
+simulated deuteranopia, though, no dark green can be told from cash by colour alone (dE ~13 at
+best), so the frame tokens (`frame`, `frame-raised`, `on-frame`, `on-frame-muted`,
+`frame-gold`) are allowed only in the shell (`app-shell.tsx`, the sync status it carries) and
+section tabs — never a button, badge, amount or tint inside the content. There is no pale frame
+tint at all: a light evergreen came out at dE 2.4 from `cash-soft`, the cash totals' background.
+The test refuses frame colours anywhere else.
+
+The active menu item is a tab cut from the page itself — the same ivory, joined to it by two
+concave corners — and slides between items (instantly, for anyone whose device asks for reduced
+motion).
 
 `npm run test:contrast` enforces all of it: every text pairing the UI actually renders against
 WCAG AA, and every semantic pair for perceptual distance in CIE Lab, both normally sighted and

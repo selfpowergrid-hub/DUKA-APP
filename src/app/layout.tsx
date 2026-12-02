@@ -69,7 +69,7 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   // Matches --color-canvas so the Android status bar blends into the app.
-  themeColor: "#faf9f5",
+  themeColor: "#10302e", // the frame: a phone status bar that joins the top bar
   width: "device-width",
   initialScale: 1,
   // Zoom stays enabled. `user-scalable=no` is ignored by iOS Safari anyway, so

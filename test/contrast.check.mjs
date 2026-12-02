@@ -142,6 +142,48 @@ for (const [a, b] of pairs) {
   check(`${a} vs ${b} (deuter)`, d > 20, `dE ${d.toFixed(1)}`);
 }
 
+// ------------------------------------------------------------- the frame ---
+// The evergreen chrome (globals.css explains it). Readable on its own, far
+// from cash for normal vision — and, because no dark green survives
+// deuteranopia, kept out of the content entirely, which is checked in code.
+console.log("\n— the frame —");
+ratio("frame text", "on-frame", "frame", 7);
+ratio("frame text on hover", "on-frame", "frame-raised", 7);
+ratio("frame secondary text", "on-frame-muted", "frame", 4.5);
+ratio("frame secondary text on hover", "on-frame-muted", "frame-raised", 4.5);
+ratio("role badge", "frame-gold", "frame", 4.5);
+ratio("active pill label", "frame", "canvas", 7);
+{
+  const d = deltaE(T.frame, T.cash);
+  check("frame vs cash, normal vision (need > 35)", d > 35, `dE ${d.toFixed(1)}`);
+  const s = deltaE(T["frame-raised"], T.cash);
+  check("frame hover vs cash, normal vision (need > 25)", s > 25, `dE ${s.toFixed(1)}`);
+}
+{
+  // Where the frame may appear. Anything else is content, and green in
+  // content means cash.
+  const { readdirSync, statSync } = await import("node:fs");
+  const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
+  const ALLOWED = new Set(["app-shell.tsx", "sync-indicator.tsx", "section-tabs.tsx", "globals.css"]);
+  const offenders = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (/\.(tsx?|css)$/.test(name) && !ALLOWED.has(name)) {
+        if (/\b(?:bg|text|border|ring|from|to|via|fill|stroke|outline|shadow|decoration|divide)-(?:on-)?frame\b/.test(readFileSync(p, "utf8")))
+          offenders.push(p.slice(SRC.length + 1));
+      }
+    }
+  };
+  walk(SRC);
+  check(
+    "frame colours appear only in the frame (shell, its sync status, section tabs)",
+    offenders.length === 0,
+    offenders.join(", "),
+  );
+}
+
 console.log(
   failures === 0 ? "\nALL COLOUR CHECKS PASSED" : `\n${failures} COLOUR CHECK(S) FAILED`,
 );

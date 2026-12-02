@@ -7,6 +7,9 @@ import { SyncIndicator } from "./sync-indicator";
 import { SessionExpiredBanner } from "./session-expired-banner";
 import { useSession } from "./session-provider";
 import { signOut } from "@/lib/auth";
+import { useLiveQuery } from "dexie-react-hooks";
+import { db } from "@/lib/db";
+import { todayInNairobi } from "@/lib/format";
 
 /**
  * Two layouts, one breakpoint.
@@ -155,6 +158,49 @@ const MANAGE_TAB: { href: string; label: string; icon: IconName } = {
   icon: "manage",
 };
 
+/** Who has sold something today: the faces at the bottom of the rail. */
+function SellingToday() {
+  const people = useLiveQuery(async () => {
+    const today = todayInNairobi();
+    const [sales, staff] = await Promise.all([
+      db.sales.where("business_date").equals(today).toArray(),
+      db.staff.toArray(),
+    ]);
+    const ids = [...new Set(sales.map((s) => s.user_id))];
+    return ids.map((id) => {
+      const who = staff.find((p) => p.id === id);
+      return { id, name: who?.full_name ?? "Someone" };
+    });
+  }, []);
+  if (!people || people.length === 0) return null;
+  const shown = people.slice(0, 4);
+  return (
+    <div className="px-4 pb-1">
+      <p className="text-xs font-semibold tracking-wider text-on-frame-muted uppercase">Selling today</p>
+      <div className="mt-2 flex items-center">
+        {shown.map((p, i) => (
+          <span
+            key={p.id}
+            title={p.name}
+            className={`flex h-9 w-9 items-center justify-center rounded-full border-2 border-frame bg-frame-raised text-xs font-bold text-on-frame ${
+              i > 0 ? "-ml-2" : ""
+            }`}
+          >
+            {initialsOf(p.name, null)}
+          </span>
+        ))}
+        {people.length > shown.length && (
+          <span className="ml-2 text-sm font-semibold text-on-frame-muted">+{people.length - shown.length}</span>
+        )}
+        <span className="sr-only">{people.map((p) => p.name).join(", ")}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Height of a rail item plus the gap between items, in px (h-12 + gap-1). */
+const RAIL_STEP = 52;
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -168,6 +214,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     return true;
   });
   const railTabs = isOwner ? [...visibleTabs, MANAGE_TAB] : visibleTabs;
+  const activeIndex = railTabs.findIndex((t) => isActive(pathname, t.href));
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -184,35 +231,74 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-dvh bg-canvas">
       {/* ---------------------------------------------- desktop left rail --- */}
-      <aside className="no-print fixed inset-y-0 left-0 z-20 hidden w-60 flex-col border-r border-line bg-panel lg:flex xl:w-64">
+      {/* The evergreen frame. The active item is a tab cut from the page
+          itself — same ivory, joined to it by two concave corners — so the
+          menu and the screen read as one piece, and it slides from item to
+          item rather than blinking. */}
+      <aside className="no-print fixed inset-y-0 left-0 z-20 hidden w-60 flex-col overflow-y-auto bg-frame text-on-frame lg:flex xl:w-64">
         <Link
           href="/settings"
-          title="Shop settings"
-          className="flex min-h-18 items-center gap-3 border-b border-line px-5 py-3"
+          title="Your details and shop settings"
+          className="mx-3 mt-4 mb-2 flex flex-col items-center gap-1 rounded-2xl px-3 pt-4 pb-3 text-center transition-colors hover:bg-frame-raised"
         >
-          <ShopMark name={shopName} />
-          <span className="min-w-0">
-            <span className="block truncate text-base leading-tight font-bold">{shopName}</span>
-            <span className="block text-xs text-muted">Point of sale</span>
+          <span
+            aria-hidden
+            className="mb-1 flex h-16 w-16 items-center justify-center rounded-full bg-canvas text-xl font-bold text-frame ring-2 ring-frame-gold ring-offset-4 ring-offset-frame"
+          >
+            {initialsOf(session?.full_name, session?.email)}
+          </span>
+          <span className="block w-full truncate text-base leading-tight font-bold">
+            {session?.full_name || session?.email}
+          </span>
+          {session?.full_name && session?.email && (
+            <span className="block w-full truncate text-xs text-on-frame-muted">{session.email}</span>
+          )}
+          <span className="mt-1 flex max-w-full items-center gap-1.5">
+            <span className="rounded-full border border-frame-gold px-2.5 py-0.5 text-[0.6875rem] font-bold tracking-wider text-frame-gold uppercase">
+              {session?.role === "owner" ? "Owner" : "Cashier"}
+            </span>
+            <span className="truncate text-xs text-on-frame-muted">{shopName}</span>
           </span>
         </Link>
 
-        <nav className="flex-1 p-3">
-          <p className="px-4 pt-1 pb-2 text-xs font-semibold tracking-wider text-muted uppercase">
+        <nav className="flex-1 py-2 pl-3">
+          <p className="px-4 pb-2 text-xs font-semibold tracking-wider text-on-frame-muted uppercase">
             Menu
           </p>
-          <ul className="flex flex-col gap-1">
-            {railTabs.map((t) => {
-              const active = isActive(pathname, t.href);
+          <ul className="relative flex flex-col gap-1">
+            {activeIndex >= 0 && (
+              <li
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 top-0 h-12 rounded-l-2xl bg-canvas transition-transform duration-300 ease-out motion-reduce:transition-none"
+                style={{ transform: `translateY(${activeIndex * RAIL_STEP}px)` }}
+              >
+                <span
+                  className="absolute -top-4 right-0 h-4 w-4"
+                  style={{
+                    background:
+                      "radial-gradient(circle at 0 0, transparent 1rem, var(--color-canvas) calc(1rem + 0.5px))",
+                  }}
+                />
+                <span
+                  className="absolute right-0 -bottom-4 h-4 w-4"
+                  style={{
+                    background:
+                      "radial-gradient(circle at 0 100%, transparent 1rem, var(--color-canvas) calc(1rem + 0.5px))",
+                  }}
+                />
+              </li>
+            )}
+            {railTabs.map((t, i) => {
+              const active = i === activeIndex;
               return (
-                <li key={t.href}>
+                <li key={t.href} className="relative">
                   <Link
                     href={t.href}
                     aria-current={active ? "page" : undefined}
-                    className={`relative flex min-h-12 items-center gap-3 rounded-xl px-4 text-base font-semibold transition-colors ${
+                    className={`flex h-12 items-center gap-3 rounded-l-2xl px-4 text-base font-semibold transition-colors duration-200 ${
                       active
-                        ? "bg-brand-soft text-brand-dark shadow-sm before:absolute before:top-2 before:bottom-2 before:left-0 before:w-1 before:rounded-full before:bg-brand"
-                        : "text-muted hover:bg-surface hover:text-ink"
+                        ? "text-frame"
+                        : "mr-3 rounded-r-2xl text-on-frame-muted hover:bg-frame-raised hover:text-on-frame"
                     }`}
                   >
                     <Icon name={t.icon} />
@@ -224,48 +310,27 @@ export function AppShell({ children }: { children: ReactNode }) {
           </ul>
         </nav>
 
-        <div className="flex flex-col gap-1 border-t border-line p-3">
-          <SyncIndicator />
+        <div className="flex flex-col gap-1 p-3">
+          <SellingToday />
+          <SyncIndicator tone="frame" />
           {/* Help is deliberately here rather than in the tab list: it is not
               a place you go to work, it is a place you go when stuck, and it
               must not cost the till a tab. */}
           <Link
             href="/help"
             aria-current={isActive(pathname, "/help") ? "page" : undefined}
-            className="flex min-h-11 items-center gap-3 rounded-xl px-4 text-sm font-semibold text-muted transition-colors hover:bg-surface hover:text-ink"
+            className="flex min-h-11 items-center gap-3 rounded-xl px-4 text-sm font-semibold text-on-frame-muted transition-colors hover:bg-frame-raised hover:text-on-frame"
           >
             <Icon name="help" />
             Help
           </Link>
-
-          <div className="mt-2 flex items-center gap-2 rounded-2xl border border-line bg-surface p-2 shadow-sm">
-            <Link
-              href="/settings"
-              title="Settings"
-              className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1 hover:bg-panel"
-            >
-              <span
-                aria-hidden
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-sm font-bold text-brand-dark"
-              >
-                {initialsOf(session?.full_name, session?.email)}
-              </span>
-              <span className="min-w-0">
-                <span className="block truncate text-sm leading-tight font-semibold text-ink">
-                  {session?.full_name || session?.email}
-                </span>
-                <span className="block text-xs text-muted capitalize">{session?.role}</span>
-              </span>
-            </Link>
-
-          </div>
           {/* A word, not just an icon: a visible Sign out was asked for
               explicitly, and a shared till must make it obvious. */}
           <button
             type="button"
             onClick={handleSignOut}
             disabled={signingOut}
-            className="flex min-h-11 items-center gap-3 rounded-xl px-4 text-sm font-semibold text-danger transition-colors hover:bg-danger-soft disabled:opacity-50"
+            className="flex min-h-11 items-center gap-3 rounded-xl px-4 text-sm font-semibold text-on-frame-muted transition-colors hover:bg-danger hover:text-white disabled:opacity-50"
           >
             <Icon name="signout" />
             {signingOut ? "Signing out…" : "Sign out"}
@@ -275,15 +340,16 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* --------------------------------------------------- content well --- */}
       <div className="print-full flex min-h-dvh flex-col lg:pl-60 xl:pl-64">
-        {/* Mobile/tablet header. The rail replaces it on desktop. */}
-        <header className="no-print sticky top-0 z-10 border-b border-line bg-surface lg:hidden">
+        {/* Mobile/tablet header: the same evergreen frame, across the top.
+            The rail replaces it on desktop. */}
+        <header className="no-print sticky top-0 z-10 bg-frame text-on-frame shadow-sm lg:hidden">
           <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-2 px-3">
             <Link href="/settings" className="flex min-h-12 min-w-0 items-center gap-2 font-semibold">
               <ShopMark name={shopName} className="h-8 w-8 text-sm" />
               <span className="max-w-[6.5rem] truncate sm:max-w-xs md:max-w-lg">{shopName}</span>
             </Link>
             <span className="flex shrink-0 items-center gap-1">
-              <SyncIndicator />
+              <SyncIndicator tone="frame" />
               {/* The header has room for one icon. Owners get the control
                   panel — Help is one tap further, as a tile inside it.
                   Cashiers, who never manage anything, keep Help here. */}
@@ -292,8 +358,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                   href="/manage"
                   aria-label="Manage"
                   aria-current={isActive(pathname, "/manage") ? "page" : undefined}
-                  className={`flex h-11 w-11 items-center justify-center rounded-full hover:text-ink ${
-                    isActive(pathname, "/manage") ? "bg-brand-soft text-brand-dark" : "text-muted"
+                  className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors hover:bg-frame-raised hover:text-on-frame ${
+                    isActive(pathname, "/manage") ? "bg-frame-raised text-on-frame" : "text-on-frame-muted"
                   }`}
                 >
                   <Icon name="manage" />
@@ -302,7 +368,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Link
                   href="/help"
                   aria-label="Help"
-                  className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:text-ink"
+                  className="flex h-11 w-11 items-center justify-center rounded-full text-on-frame-muted transition-colors hover:bg-frame-raised hover:text-on-frame"
                 >
                   <Icon name="help" />
                 </Link>
@@ -340,17 +406,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Link
                   href={t.href}
                   aria-current={active ? "page" : undefined}
-                  className={`relative flex min-h-16 flex-col items-center justify-center gap-0.5 text-base font-semibold ${
-                    active ? "text-brand-dark" : "text-muted"
+                  className={`relative flex min-h-16 flex-col items-center justify-center gap-0.5 text-base font-semibold transition-colors ${
+                    active ? "text-frame" : "text-muted"
                   }`}
                 >
                   <span
-                    aria-hidden
-                    className={`absolute top-0 h-0.5 w-10 rounded-full ${active ? "bg-brand" : "bg-transparent"}`}
-                  />
-                  <span
-                    className={`flex h-8 w-12 items-center justify-center rounded-full transition-colors ${
-                      active ? "bg-brand-soft" : ""
+                    className={`flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-200 ${
+                      active ? "bg-frame text-on-frame" : ""
                     }`}
                   >
                     <Icon name={t.icon} className="h-5 w-5" />
