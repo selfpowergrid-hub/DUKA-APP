@@ -5,6 +5,7 @@ import {
   createStaffMember,
   fetchShopStaff,
   removeStaffMember,
+  resendConfirmationEmail,
   revokeStaffInvite,
 } from "@/lib/auth";
 import type { StaffMember } from "@/lib/types";
@@ -23,12 +24,14 @@ export function StaffManagement() {
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
-  async function load() {
+  async function load(): Promise<StaffMember[]> {
     try {
       const data = await fetchShopStaff();
       setStaff(data);
+      return data;
     } catch {
       // offline or not owner
+      return [];
     } finally {
       setLoading(false);
     }
@@ -60,17 +63,28 @@ export function StaffManagement() {
         throw new Error("Password must be at least 6 characters");
       }
 
-      await createStaffMember({
+      const added = email.trim().toLowerCase();
+      const outcome = await createStaffMember({
         email,
         fullName: name,
         password,
       });
 
-      setMsg(`Cashier account for ${email} has been created. They can sign in immediately with this email and password.`);
+      // The roster is the truth about whether they are in yet: once the
+      // database requires email confirmation (0019) they wait until they open
+      // the link; before that they join at once.
+      const roster = await load();
+      const member = roster.find((s) => s.email === added);
+      setMsg(
+        outcome === "reinstated"
+          ? `${added} is back on your staff. They sign in with their old password — the one you typed now was not used.`
+          : member?.status === "active"
+            ? `Cashier account for ${added} has been created. They can sign in now with this email and password.`
+            : `We have emailed ${added} a confirmation link. Once they open it, they can sign in with this email and the password you set.`,
+      );
       setEmail("");
       setName("");
       setPassword("");
-      await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not assign staff member");
     } finally {
@@ -89,6 +103,20 @@ export function StaffManagement() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not remove staff member");
+    } finally {
+      setActionBusy(null);
+    }
+  }
+
+  async function handleResend(inviteEmail: string) {
+    setActionBusy(inviteEmail);
+    setError(null);
+    setMsg(null);
+    try {
+      await resendConfirmationEmail(inviteEmail);
+      setMsg(`Confirmation email sent again to ${inviteEmail}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send the email");
     } finally {
       setActionBusy(null);
     }
@@ -229,17 +257,42 @@ export function StaffManagement() {
                             : "bg-warn-soft text-warn"
                         }`}
                       >
-                        {isMeOwner ? "Owner (Admin)" : member.status === "active" ? "Cashier" : "Invited"}
+                        {isMeOwner
+                          ? "Owner (Admin)"
+                          : member.status === "active"
+                            ? "Cashier"
+                            : member.status === "awaiting_confirmation"
+                              ? "Waiting for email"
+                              : "Invited"}
                       </span>
                     </div>
                     <p className="text-sm text-muted truncate">{member.email}</p>
                     <p className="text-xs text-muted mt-0.5">
-                      Joined: {formatDay(member.created_at.slice(0, 10))}
+                      {member.status === "awaiting_confirmation"
+                        ? "Has not opened the confirmation email yet"
+                        : `Joined: ${formatDay(member.created_at.slice(0, 10))}`}
                     </p>
+                    {isDeleting && member.user_id && (
+                      <p className="mt-2 text-sm text-warn">
+                        Make sure their phone has sent all its sales first — anything still waiting on
+                        it will be refused once they are removed. Their past sales stay on record.
+                      </p>
+                    )}
                   </div>
 
                   {!isMeOwner && (
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {member.status === "awaiting_confirmation" && !isDeleting && (
+                        <Button
+                          type="button"
+                          variant="neutral"
+                          size="md"
+                          disabled={isWorking}
+                          onClick={() => handleResend(member.email)}
+                        >
+                          {isWorking ? <Spinner /> : "Resend email"}
+                        </Button>
+                      )}
                       {isDeleting ? (
                         <div className="flex items-center gap-2">
                           <Button

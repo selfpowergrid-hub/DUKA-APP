@@ -37,7 +37,8 @@ export interface StaffMember {
   full_name: string | null;
   role: UserRole;
   created_at: string;
-  status: "active" | "invited";
+  /** awaiting_confirmation: signed up, has not opened the confirmation email (0019). */
+  status: "active" | "invited" | "awaiting_confirmation";
 }
 
 /** The reasons a human can pick on the adjustment screen. */

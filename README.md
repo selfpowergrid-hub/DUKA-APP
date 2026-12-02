@@ -38,7 +38,9 @@ Create a project at [supabase.com](https://supabase.com), then in **SQL Editor**
 19. `supabase/migrations/0016_suppliers_and_purchases.sql` — suppliers, purchases, supplier payments
 20. `supabase/migrations/0017a_supplier_return_enum.sql` — movement reason `supplier_return`
 21. `supabase/migrations/0017b_supplier_credit_notes.sql` — supplier credit notes and returns
-22. `supabase/seed.sql` — 20 realistic duka products with opening stock
+22. `supabase/migrations/0018_security_hardening.sql` — staff deactivation, sale checks, locked-down functions
+23. `supabase/migrations/0019_confirm_staff_email.sql` — invited staff confirm their email first. **Only once Supabase can email your staff** (custom SMTP) and *Confirm email* is on — see *Staff accounts*
+24. `supabase/seed.sql` — 20 realistic duka products with opening stock
 
 **0003a/0003b, 0007a/0007b, 0009a/0009b and 0017a/0017b must each be run as two separate statements**, not pasted
 together: a new enum value cannot be used in the transaction that adds it, and the `b` file's
@@ -249,13 +251,11 @@ worth recording:
 *Confirm email* off for testing. Turn it back **on** before anyone real uses this, or a person can
 sign up with an email that is not theirs.
 
-**Since `0015`, that toggle no longer protects you.** The migration installs a `BEFORE INSERT`
-trigger on `auth.users` (`auto_confirm_user`) that stamps `email_confirmed_at` on every sign-up,
-whatever the dashboard says. That is what makes signup land straight on `/sell` and lets an owner
-hand a cashier a password, but it means no address is ever proven. The sharp case: an owner
-creates an invite for `jane@example.com`, and **anyone** who signs up with that address first
-joins the shop as an attendant. Dropping the trigger restores confirmation and breaks the
-one-step owner signup and cashier provisioning, so it is a decision, not a fix.
+**Since `0015`**, a `BEFORE INSERT` trigger on `auth.users` (`auto_confirm_user`) confirms sign-ups
+itself, which is what lands an owner straight on `/sell`. Until `0019` it confirmed *every*
+sign-up, so anyone signing up first with an invited address joined that shop. `0019` confirms only
+addresses nobody has invited; an invited one must be proven by opening the emailed link (see
+*Staff accounts*).
 
 ## Security headers and secrets
 
@@ -285,6 +285,31 @@ to every browser anyway. They are recorded in `.gitleaksignore`, so a future sca
 (`gitleaks git .`) comes back clean and anything it *does* report is new — treat that as a leak:
 rotate the key in Supabase, then remove it. The `service_role` key has never been in this
 repository and must never be.
+
+**Who may call which database function (`0018`).** Postgres lets everyone execute a new function,
+and Supabase adds signed-out visitors (`anon`) on top. Nothing here is meant to be called before
+signing in, so every function is closed to both; signed-in users keep what the app calls, and the
+internal helpers — `seed_default_units`, which took a shop id from the caller and so let any user
+add rows to any shop, `recompute_product_quantity`, `join_invited_shop` and the triggers — are
+closed to clients entirely. Every `SECURITY DEFINER` function pins its `search_path`.
+`npm run test:security` enumerates every function rather than sampling: a new one left open,
+unpinned, or not callable by the app it was written for fails there. A migration that adds a
+function ends by re-running 0018's grants block.
+
+**Every sale is checked as it is saved (`0018`).** A deferred trigger on `sales` runs at commit, so
+it sees the lines however the sale arrived, and notes in `sale_flags`: a line below the
+product's (or portion's) price, a line that is not price × quantity (a cent of slack for
+floating-point rounding), a total that is not the sum of its lines. It **notes, never refuses** —
+the money already moved, and a refused sale is money with no record. The till never lets a price
+be typed, so a note means the price changed while that phone was offline, or the sale did not
+come from the till. Owners see them under *Sales to check* on Reports and mark each one checked;
+nothing is deleted. Cashiers and other shops cannot see them, and nobody can write one by hand.
+If the check itself ever errors, the sale is kept and a warning logged.
+
+**Photos are WebP, JPEG or PNG (`0018`).** An SVG is a document that can carry script. The app
+also now measures the encoded photo — what the database actually limits — instead of the raw file,
+which is a third smaller: a 160 KB photo used to pass on the phone and then be refused at sync for
+good.
 
 ## Verifying it works
 
@@ -1189,18 +1214,26 @@ The owner signs up at `/signup`, which creates the shop and signs them straight 
 confirmation email (see the `0015` note under *Many shops, one database*). Owners manage
 products; attendants sell and count cash.
 
-**Settings → staff** (`components/staff-management.tsx`, migration `0015`) lists active staff
-and pending invites (`get_shop_staff`). The owner adds a cashier by email, name and a password
-of at least six characters: `createStaffMember` registers the invite with `create_attendant`, then
-signs the cashier up through `ephemeralSupabase()` — a non-persisting client with its own
-`storageKey` — so the owner's own session is untouched. The cashier can sign in on their phone
-immediately. Invites can be revoked (`revoke_invite`) and attendants removed (`remove_attendant`).
+**Settings → staff** (`components/staff-management.tsx`, migrations `0015`, `0018`, `0019`)
+lists active staff and invites (`get_shop_staff`). The owner adds a cashier by email, name and a
+password of at least six characters: `createStaffMember` registers the invite with
+`create_attendant`, then signs the cashier up through `ephemeralSupabase()` — a non-persisting
+client with its own `storageKey` — so the owner's own session is untouched.
 
-**Known gap:** `remove_attendant` deletes the `users` row, but every ledger table references
-`users(id) on delete restrict`. It therefore only succeeds for an attendant who has never
-recorded a sale, movement, count, debt entry, refund, expense or dispensing record — which is
-every attendant worth removing. Removal needs to become a soft deactivation, in keeping with
-the rest of the schema.
+- **The cashier proves the address before joining (`0019`).** The account exists at once, but it
+  joins the shop only when the confirmation link emailed to that address is opened; until then it
+  belongs to no shop and sees nothing. The roster shows it as *Waiting for email*, with *Resend
+  email*. Before this, whoever signed up first with an invited address became that shop's
+  cashier. Owners still sign up in one step. This needs Supabase to be able to email your staff
+  (custom SMTP — the built-in sender only reaches your Supabase team) and *Confirm email* on.
+- **Removing a cashier deactivates them (`0018`).** `remove_attendant` sets `is_active = false`;
+  `current_shop_id()` then returns nothing for them, so every policy and RPC refuses them on
+  their next request, whatever token their phone still holds. Their sales, counts and the rest stay
+  attributed to them — deleting the row used to fail for exactly that reason. Anything still
+  unsent on their phone is refused too, so let it sync first (the confirm step says so). Adding
+  the same email again reinstates the same account, with its old password.
+- **Invites belong to the shop that sent them (`0018`).** Another owner inviting the same address
+  is refused, rather than silently redirecting the invite to their shop.
 
 ---
 

@@ -30,6 +30,15 @@ export const IMAGE_SIZE = 256;
  */
 export const MAX_IMAGE_BYTES = 200_000;
 
+/**
+ * What the database actually limits: the stored `data:` URL, in characters
+ * (product_images.data, 0011). Base64 makes a file a third bigger, so a photo
+ * of 160 KB passes MAX_IMAGE_BYTES yet is refused by the database for good,
+ * and its sync never finishes. Both limits are checked; this is the one that
+ * bites.
+ */
+export const MAX_DATA_URL_CHARS = 200_000;
+
 export interface PreparedImage {
   /** A `data:image/webp;base64,...` URL, ready to store and to render. */
   data: string;
@@ -126,8 +135,10 @@ export async function prepareImage(file: File): Promise<PreparedImage> {
     // default (PNG) with a different mime — detected here rather than trusted.
     if (!blob || blob.type !== type) continue;
     if (blob.size > MAX_IMAGE_BYTES) continue;
+    const data = await readAsDataUrl(blob);
+    if (data.length > MAX_DATA_URL_CHARS) continue;
     return {
-      data: await readAsDataUrl(blob),
+      data,
       width: IMAGE_SIZE,
       height: IMAGE_SIZE,
       bytes: blob.size,
@@ -137,11 +148,12 @@ export async function prepareImage(file: File): Promise<PreparedImage> {
   // Last resort: whatever the canvas will give us, but still refused if it
   // breaches the ceiling. Better a clear message than a database nobody can sync.
   const fallback = await toBlob(canvas, "image/jpeg", 0.4);
-  if (!fallback || fallback.size > MAX_IMAGE_BYTES) {
+  const fallbackData = fallback && fallback.size <= MAX_IMAGE_BYTES ? await readAsDataUrl(fallback) : null;
+  if (!fallback || !fallbackData || fallbackData.length > MAX_DATA_URL_CHARS) {
     throw new Error("That photo could not be made small enough. Try taking it again.");
   }
   return {
-    data: await readAsDataUrl(fallback),
+    data: fallbackData,
     width: IMAGE_SIZE,
     height: IMAGE_SIZE,
     bytes: fallback.size,

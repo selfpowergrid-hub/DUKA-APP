@@ -39,6 +39,8 @@ const MIGRATIONS = [
   "0016_suppliers_and_purchases.sql",
   "0017a_supplier_return_enum.sql",
   "0017b_supplier_credit_notes.sql",
+  "0018_security_hardening.sql",
+  "0019_confirm_staff_email.sql",
 ];
 
 const db = new PGlite();

@@ -196,6 +196,26 @@ with checks as (
      and exists (select 1 from pg_proc p
                    join pg_namespace n on n.oid = p.pronamespace
                   where n.nspname='public' and p.proname='sync_supplier_credit')
+
+  union all
+  select '0018_security_hardening', 'staff deactivation, sale checks, locked-down functions',
+         to_regclass('public.sale_flags') is not null
+     and exists (select 1 from information_schema.columns
+                  where table_schema='public' and table_name='users'
+                    and column_name='is_active')
+     and exists (select 1 from pg_proc p
+                   join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='review_sale_flags')
+
+  union all
+  -- Run only once Supabase can email your staff — see the file's header.
+  select '0019_confirm_staff_email', 'invited staff confirm their email first',
+         exists (select 1 from pg_proc p
+                   join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='handle_user_confirmed')
+     and exists (select 1 from pg_proc p
+                   join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='join_invited_shop')
 )
 
 select

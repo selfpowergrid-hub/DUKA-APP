@@ -7,6 +7,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { buildReport, comparisonLabel, periodDescription, periodQuery } from "@/lib/reports";
 import { useHistory, usePeriod } from "@/hooks/use-period";
 import { HistoryNotice, PeriodPicker } from "@/components/period-picker";
+import { SaleFlags } from "@/components/sale-flags";
 import { chaseList, debtTotals, AGE_BUCKETS } from "@/lib/debt";
 import { REFUND_REASONS } from "@/lib/types";
 import { Button, Money, Notice } from "@/components/ui";
@@ -128,6 +129,7 @@ function ReportsScreen() {
 
       <PeriodPicker period={period} onChange={setPeriod} />
       <HistoryNotice status={history.status} from={history.from} />
+      <SaleFlags />
 
       {/* Navigation, so it sits where navigation belongs: above the summary
           rather than beneath a screenful of it. These are the only useful

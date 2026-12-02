@@ -425,8 +425,27 @@ export const HELP: HelpSection[] = [
     topics: [
       {
         q: "Adding someone who works for me",
-        a: ["Settings, then Add an attendant. Invite them by email, and have them sign up with that same email — they will join your shop automatically. This step needs internet."],
-        keywords: "attendant staff employee worker add user invite",
+        a: [
+          "Settings, then Assign a new cashier: their email, their name and a password for them. This step needs internet.",
+          "They get an email asking them to confirm the address. Once they open it, they can sign in on their phone with that email and password — until then the list shows them as Waiting for email, with a button to send it again. This is so nobody else can claim the place you made for them.",
+        ],
+        keywords: "attendant staff employee worker add user invite cashier confirm email",
+      },
+      {
+        q: "Removing someone who no longer works here",
+        a: [
+          "Settings, then Remove next to their name. They lose access straight away, even on a phone that is still signed in. Everything they recorded stays, under their name.",
+          "First let their phone send everything it has — anything still waiting on it is refused once they are removed. If they come back, add the same email again and their old account returns.",
+        ],
+        keywords: "remove delete fire attendant cashier staff leave access",
+      },
+      {
+        q: "What is \"Sales to check\" on Reports?",
+        a: [
+          "Sales that were saved but do not add up: an item sold below its price, an item whose total is not price × quantity, or a sale whose total is not the sum of its items.",
+          "The till never lets anyone type a price, so this usually means the price changed while that phone was offline — or the sale did not come from the till. The sale is always kept. Look into it, then press Mark as checked.",
+        ],
+        keywords: "sales to check flagged below price discount mismatch fraud suspicious",
       },
       {
         q: "What can an attendant not do?",

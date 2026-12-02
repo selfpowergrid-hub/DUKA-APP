@@ -127,6 +127,20 @@ const STAFF = [
   { id: SESSION.user_id, shop_id: SESSION.shop_id, role: "owner", full_name: "Njeri" },
 ];
 
+// Sales the server noted (0018), so the owner's "Sales to check" panel on
+// /reports is laid out at every size too. Long product names on purpose.
+const flagAt = new Date().toISOString();
+const SALE_FLAGS = [
+  { id: "f1", sale_id: "s1", kind: "below_list_price", expected: 200, actual: 120, created_at: flagAt,
+    sales: { total: 120, created_at: flagAt, user_id: SESSION.user_id },
+    sale_items: { product_name: "Unga wa Ngano Exe Home Baking Flour 2kg", quantity: 1, portion_name: null } },
+  { id: "f2", sale_id: "s1", kind: "total_mismatch", expected: 120, actual: 100, created_at: flagAt,
+    sales: { total: 120, created_at: flagAt, user_id: SESSION.user_id }, sale_items: null },
+  { id: "f3", sale_id: "s2", kind: "line_total_mismatch", expected: 600, actual: 400, created_at: flagAt,
+    sales: { total: 400, created_at: flagAt, user_id: SESSION.user_id },
+    sale_items: { product_name: "Mafuta ya Kupikia", quantity: 3, portion_name: "½ litre" } },
+];
+
 const CASH_COUNTS = [
   {
     id: "00000000-0000-4000-8000-000000000900",
@@ -342,6 +356,7 @@ for (const vp of VIEWPORTS) {
     deviceScaleFactor: 1,
     hasTouch: vp.name !== "desktop",
   });
+  await ctx.route("**/rest/v1/sale_flags*", (route) => route.fulfill({ json: SALE_FLAGS }));
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));

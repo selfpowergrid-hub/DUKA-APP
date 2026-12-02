@@ -86,16 +86,21 @@ export async function resendConfirmationEmail(email: string): Promise<void> {
 
 async function loadProfile(userId: string, email: string): Promise<Session> {
   const sb = supabase();
+  // `*` rather than a column list: is_active arrives with migration 0018, and
+  // naming it would break sign-in on a database that has not had it yet.
   const { data, error } = await sb
     .from("users")
-    .select("id, shop_id, role, full_name, shops(name)")
+    .select("*, shops(name)")
     .eq("id", userId)
     .single();
 
   if (error || !data) {
     throw new Error(
-      "Your account is not linked to a shop yet. Ask the shop owner to add you.",
+      "Your account is not linked to a shop yet. If the owner has just added you, open the confirmation email first — otherwise ask the shop owner to add you.",
     );
+  }
+  if (data.is_active === false) {
+    throw new Error("The shop owner has removed your access to this shop. Ask them if this is a mistake.");
   }
 
   const shop = data.shops as unknown as { name: string } | { name: string }[] | null;
@@ -213,21 +218,31 @@ export async function inviteAttendant(email: string, fullName: string): Promise<
   if (error) throw new Error(error.message);
 }
 
-/** Owner-only: provision an attendant with a password directly so they can log straight in. */
+/**
+ * Owner-only: add a cashier with a password the owner chooses.
+ *
+ * Returns "reinstated" when the email belongs to someone this shop removed
+ * earlier — they are back, with their own old password, and no new account is
+ * made. Otherwise the account is created; whether the cashier can sign in at
+ * once or must first open a confirmation email depends on the database
+ * (migration 0019), so the caller reads the roster to find out.
+ */
 export async function createStaffMember(args: {
   email: string;
   password: string;
   fullName: string;
-}): Promise<void> {
+}): Promise<"created" | "reinstated"> {
   const emailClean = args.email.trim().toLowerCase();
   const nameClean = args.fullName.trim();
 
   // 1. Pre-register the invite in the shop
-  const { error: inviteErr } = await supabase().rpc("create_attendant", {
+  const { data: outcome, error: inviteErr } = await supabase().rpc("create_attendant", {
     p_email: emailClean,
     p_full_name: nameClean || null,
   });
   if (inviteErr) throw new Error(friendlyAuthError(inviteErr.message));
+  // Before 0018 the call returns nothing; that is always a fresh invite.
+  if (outcome === "reinstated") return "reinstated";
 
   // 2. Provision account with password using an ephemeral client so owner stays logged in
   const ep = ephemeralSupabase();
@@ -244,8 +259,14 @@ export async function createStaffMember(args: {
   }
 
   if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-    throw new Error("A user with this email already exists.");
+    // Usually a cashier added earlier who has not opened their confirmation
+    // email yet (Supabase has just sent it again). If not, the owner should
+    // know an account with this address exists that is not theirs.
+    throw new Error(
+      "An account with this email already exists. If you added them before, they need to open the confirmation email (it has been sent again). If you did not, remove the invitation below.",
+    );
   }
+  return "created";
 }
 
 /** Owner-only: fetch active staff roster and pending invites. */
@@ -286,6 +307,17 @@ function friendlyAuthError(message: string): string {
   }
   if (m.includes("failed to fetch") || m.includes("network")) {
     return "No internet. The first sign-in on a phone needs a connection.";
+  }
+  if (m.includes("belongs to another shop")) {
+    return "This email is already used by an account in another shop. Use a different email for this cashier.";
+  }
+  if (m.includes("invited by another shop")) {
+    return "Another shop has already invited this email. Use a different email for this cashier.";
+  }
+  if (m.includes("already on your staff")) return "This person is already on your staff.";
+  if (m.includes("valid email")) return "Enter a valid email address.";
+  if (m.includes("rate limit") || m.includes("too many")) {
+    return "Too many attempts. Wait a few minutes and try again.";
   }
   return message;
 }
