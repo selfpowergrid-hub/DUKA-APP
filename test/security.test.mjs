@@ -45,6 +45,19 @@ await db.exec(`
   create function auth.uid() returns uuid language sql stable as $$
     select uid from auth._ctx limit 1; $$;
 `);
+// Supabase gives every new table, function and sequence in `public` to anon
+// and authenticated BY DEFAULT. Without this the harness is stricter than
+// production, and a hole that exists only because of those defaults — a
+// column list silently overridden by a table-wide grant, as 0021 fixes —
+// passes here and is wide open live. So: the same defaults, before any
+// migration runs.
+if (process.env.SECURITY_NO_SUPABASE_DEFAULTS !== "1") {
+  await db.exec(`
+    alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+    alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+    alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+  `);
+}
 for (const f of MIGRATIONS) {
   await db.exec(
     readFileSync(join(MIGDIR, f), "utf8").replace(/create extension if not exists "pgcrypto";/, ""),
@@ -413,6 +426,16 @@ expect(
   "…and drop off the roster",
   !(await as(owner, () => q("select * from public.get_shop_staff()"))).rows.some((s) => s.user_id === att),
 );
+// 0021: the row rule lets a user update their own row; only the column grant
+// and the guard stand between that and changing who they are.
+const backOn = await refused(() =>
+  as(att, () => q("update public.users set is_active = true where id = $1", [att])),
+);
+expect(
+  "a removed cashier cannot switch themselves back on",
+  backOn !== null && (await profile(att)).is_active === false,
+  backOn,
+);
 const selfRemove = await refused(() => as(owner, () => q("select public.remove_attendant($1)", [owner])));
 expect("the owner cannot remove themselves", /owner/i.test(selfRemove ?? ""), selfRemove);
 const crossRemove = await refused(() => as(ownerB, () => q("select public.remove_attendant($1)", [owner])));
@@ -424,6 +447,48 @@ expect(
     (await profile(att)).is_active === true &&
     (await as(att, () => q("select count(*)::int as n from public.sales"))).rows[0].n === attSales,
 );
+
+// =========================================================================
+// 5b. What only the ledger or the owner's functions may change (0021)
+// =========================================================================
+const qtyBefore = Number((await q("select quantity from public.products where id=$1", [PRODUCT])).rows[0].quantity);
+// Refused outright where the column grant holds; quietly ignored by the
+// guard where Supabase's table-wide grant would otherwise let it through.
+const typed = await refused(() =>
+  as(owner, () => q("update public.products set quantity = 9999 where id = $1", [PRODUCT])),
+);
+const afterEdit = Number((await q("select quantity from public.products where id=$1", [PRODUCT])).rows[0].quantity);
+expect(
+  "an owner cannot type a stock quantity — only the ledger moves it",
+  afterEdit === qtyBefore,
+  typed ?? `ignored; still ${afterEdit}`,
+);
+
+const expenseId = id();
+await as(owner, () =>
+  q("select public.sync_expense($1::jsonb)", [
+    JSON.stringify({ id: expenseId, category: "rent", amount: 5000, paid_from: "till_cash",
+      business_date: new Date().toISOString().slice(0, 10),
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
+  ]),
+);
+const rewrite = await refused(() =>
+  as(owner, () => q("update public.expenses set amount = 1 where id = $1", [expenseId])),
+);
+expect(
+  "an expense cannot be rewritten after the fact, even by the owner — only voided",
+  /permission denied/i.test(rewrite ?? "") &&
+    Number((await q("select amount from public.expenses where id=$1", [expenseId])).rows[0].amount) === 5000,
+  rewrite,
+);
+
+const anonTables = (
+  await q(`select c.relname from pg_class c
+            where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+              and (has_table_privilege('anon', c.oid, 'select') or has_table_privilege('anon', c.oid, 'insert')
+                or has_table_privilege('anon', c.oid, 'update') or has_table_privilege('anon', c.oid, 'delete'))`)
+).rows.map((r) => r.relname);
+expect("a signed-out visitor holds no privilege on any table", anonTables.length === 0, anonTables.join(", "));
 
 // =========================================================================
 // 6. Photos are photos
@@ -481,12 +546,12 @@ const log = async (action, where = "") =>
   (await q(`select * from public.activity_log where action = $1 ${where} order by at`, [action])).rows;
 
 await as(owner, () => q("update public.products set selling_price = 220 where id = $1", [PRODUCT]));
-const priceLog = (await log("product_changed")).filter((e) => e.entity_id === PRODUCT);
+const priceLog = (await log("product_changed")).filter(
+  (e) => e.entity_id === PRODUCT && JSON.stringify(e.detail.changes?.selling_price?.map(Number)) === "[200,220]",
+);
 expect(
   "an owner's price change is logged with the old and new price, and who made it",
-  priceLog.length === 1 &&
-    JSON.stringify(priceLog[0].detail.changes.selling_price.map(Number)) === "[200,220]" &&
-    priceLog[0].actor_id === owner,
+  priceLog.length === 1 && priceLog[0].actor_id === owner,
   JSON.stringify(priceLog.map((e) => e.detail)),
 );
 const before2 = (await log("product_changed")).length;

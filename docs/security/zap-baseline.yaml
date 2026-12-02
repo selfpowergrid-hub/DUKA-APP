@@ -1,0 +1,31 @@
+# OWASP ZAP baseline (passive only: spider, then passive rules; nothing is attacked).
+# Run with ZAP 2.17+ and Java 17+:
+#   java -Xmx1g -jar zap-2.17.1.jar -cmd -autorun docs/security/zap-baseline.yaml
+env:
+  contexts:
+    - name: duka
+      urls:
+        - https://www.logiqshop.co.ke/
+      includePaths:
+        - https://www\.logiqshop\.co\.ke.*
+  parameters:
+    failOnError: false
+    failOnWarning: false
+    progressToStdout: true
+jobs:
+  - type: passiveScan-config
+    parameters:
+      scanOnlyInScope: true
+      maxAlertsPerRule: 10
+  - type: spider
+    parameters:
+      context: duka
+      maxDuration: 3
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+  - type: report
+    parameters:
+      template: traditional-md
+      reportDir: zap-report   # relative to where ZAP is started
+      reportFile: zap-baseline

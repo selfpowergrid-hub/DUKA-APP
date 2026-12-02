@@ -42,6 +42,7 @@ const MIGRATIONS = [
   "0018_security_hardening.sql",
   "0019_confirm_staff_email.sql",
   "0020_activity_log.sql",
+  "0021_column_permissions.sql",
 ];
 
 const db = new PGlite();

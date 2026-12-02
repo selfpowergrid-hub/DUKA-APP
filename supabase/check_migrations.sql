@@ -226,6 +226,13 @@ with checks as (
      and exists (select 1 from pg_proc p
                    join pg_namespace n on n.oid = p.pronamespace
                   where n.nspname='public' and p.proname='log_event')
+
+  union all
+  -- URGENT if missing: without it a cashier can make themselves owner.
+  select '0021_column_permissions', 'cashiers cannot change their own role',
+         exists (select 1 from pg_trigger
+                  where tgname = 'users_guard' and tgrelid = 'public.users'::regclass)
+     and not coalesce(has_column_privilege('authenticated', 'public.users', 'role', 'UPDATE'), false)
 )
 
 select
