@@ -3,12 +3,13 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
-import { periodDescription } from "@/lib/reports";
+import { periodDescription, periodQuery } from "@/lib/reports";
 import { useHistory, usePeriod } from "@/hooks/use-period";
 import { HistoryNotice, PeriodPicker } from "@/components/period-picker";
 import { purchaseLines, purchasesReport } from "@/lib/suppliers";
 import { useRequireOwner } from "@/components/require-owner";
 import { ReportHeader } from "@/components/report-header";
+import { ReportTabs } from "@/components/report-tabs";
 import { Button, Money } from "@/components/ui";
 import { formatDay, money, qty } from "@/lib/format";
 import { SUPPLIER_CREDIT_REASONS } from "@/lib/types";
@@ -38,15 +39,9 @@ function PurchasesReportScreen() {
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 lg:p-6">
-      <div className="no-print flex flex-wrap items-center justify-between gap-2">
-        <Link href="/reports" className="inline-block">
-          <Button variant="ghost" className="min-h-12 px-0">
-            ← Back to reports
-          </Button>
-        </Link>
-      </div>
 
       <ReportHeader title="Purchases" period={periodDescription(period)} />
+      <ReportTabs current="purchases" q={periodQuery(period)} />
 
       <PeriodPicker period={period} onChange={setPeriod} />
       <HistoryNotice status={history.status} from={history.from} />

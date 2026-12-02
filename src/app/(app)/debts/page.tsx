@@ -6,6 +6,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { chaseList, AGE_BUCKETS, type AgeBucket, type DebtorRow } from "@/lib/debt";
 import { RemindSheet } from "@/components/remind-sheet";
 import { Button, Input, Money, Notice, SearchInput } from "@/components/ui";
+import { ActionBar } from "@/components/section-tabs";
 import { money } from "@/lib/format";
 import { saveCustomer } from "@/lib/store";
 
@@ -137,7 +138,11 @@ export default function DebtsPage() {
       </div>
 
       {rows.length > 0 && (
-        <SearchInput value={search} onChange={setSearch} placeholder="Search by name or phone" />
+        <ActionBar>
+          <div className="md:flex-1">
+            <SearchInput value={search} onChange={setSearch} placeholder="Search by name or phone" />
+          </div>
+        </ActionBar>
       )}
 
       {rows.length === 0 ? (

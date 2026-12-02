@@ -5,11 +5,10 @@ import Link from "next/link";
 import { useProducts, isLowStock } from "@/hooks/use-products";
 import { useCategories } from "@/hooks/use-categories";
 import { ProductMonogram, Thumb, useProductImages } from "@/components/product-photo";
-import { useLiveQuery } from "dexie-react-hooks";
-import { expiringStock } from "@/lib/batches";
-import { db } from "@/lib/db";
 import { useSession } from "@/components/session-provider";
 import { Button, Money, SearchInput } from "@/components/ui";
+import { ActionBar } from "@/components/section-tabs";
+import { ProductTabs } from "@/components/product-tabs";
 import { qty } from "@/lib/format";
 
 export default function ProductsPage() {
@@ -19,9 +18,6 @@ export default function ProductsPage() {
   const products = useProducts({ activeOnly: !showInactive });
   const categories = useCategories();
   const photos = useProductImages();
-  // Undefined until loaded, so the button cannot flash in and out on first paint.
-  const expiring = useLiveQuery(async () => (await expiringStock()).length, []);
-  const hasBatches = useLiveQuery(async () => (await db.product_batches.count()) > 0, []);
   const { session } = useSession();
   const isOwner = session?.role === "owner";
 
@@ -32,8 +28,6 @@ export default function ProductsPage() {
       .filter((p) => !q || p.name.toLowerCase().includes(q));
   }, [products, search, category]);
 
-  const lowCount = (products ?? []).filter((p) => p.is_active && isLowStock(p)).length;
-
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 lg:p-6">
       <div className="flex items-baseline justify-between">
@@ -41,78 +35,50 @@ export default function ProductsPage() {
         <span className="text-sm text-muted">{filtered.length} items</span>
       </div>
 
-      {/* On a wide screen these three controls sit on one row instead of stacking. */}
-      <div className="flex flex-col gap-3 md:flex-row md:items-center">
-        <div className="md:order-2 md:w-auto md:flex-1">
+      <ProductTabs current="all" />
+
+      {/* One card for finding and acting: search, the owner's three actions,
+          and the category filter. Low stock, Expiry and the batch finder are
+          tabs above, not buttons here — they are places, not actions. */}
+      <ActionBar>
+        <div className="md:min-w-64 md:flex-1">
           <SearchInput value={search} onChange={setSearch} placeholder="Search products" />
         </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 md:order-1 md:flex md:shrink-0 md:gap-3">
-          {isOwner && (
+        {isOwner && (
+          <div className="grid grid-cols-2 gap-2 md:flex md:shrink-0">
             <Link href="/products/restock" className="md:w-32">
               <Button variant="neutral" className="w-full">
                 Restock
               </Button>
             </Link>
-          )}
-          {isOwner && (
             <Link href="/products/adjust" className="md:w-32">
               <Button variant="neutral" className="w-full">
                 Adjust
               </Button>
             </Link>
-          )}
-          <Link href="/products/low-stock" className="md:w-40">
-            <Button variant={lowCount ? "danger" : "neutral"} className="w-full">
-              Low{lowCount ? ` · ${lowCount}` : " stock"}
-            </Button>
-          </Link>
-          {/* Only shown once the shop actually tracks batches. A chemist needs
-              this daily; a duka would never use it, and an empty screen behind
-              a permanent button teaches people to ignore the button. */}
-          {expiring !== undefined && expiring > 0 && (
-            <Link href="/products/expiry" className="md:w-40">
-              <Button variant="danger" className="w-full">
-                Expiry · {expiring}
-              </Button>
+            <Link href="/products/new" className="col-span-2 md:w-44">
+              <Button className="w-full">+ Add product</Button>
             </Link>
-          )}
-          {/* Only when the shop tracks batches at all. A recall lookup on a
-              duka with no batches is a screen that can only disappoint. */}
-          {hasBatches && (
-            <Link href="/products/batches" className="md:w-40">
-              <Button variant="neutral" className="w-full">
-                Find a batch
-              </Button>
-            </Link>
-          )}
-        </div>
-
-        {isOwner && (
-          <Link href="/products/new" className="md:order-3 md:w-44">
-            <Button className="w-full" size="lg">
-              + Add product
-            </Button>
-          </Link>
+          </div>
         )}
-      </div>
-
-      {categories.length > 0 && (
-        <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:flex-wrap lg:px-0">
-          <FilterChip active={!category} onClick={() => setCategory("")}>
-            All
-          </FilterChip>
-          {categories.map((c) => (
-            <FilterChip
-              key={c.id}
-              active={category === c.id}
-              onClick={() => setCategory(category === c.id ? "" : c.id)}
-            >
-              {c.name}
+        {categories.length > 0 && (
+          <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 md:basis-full lg:mx-0 lg:flex-wrap lg:px-0">
+            <FilterChip active={!category} onClick={() => setCategory("")}>
+              All
             </FilterChip>
-          ))}
-        </div>
-      )}
+            {categories.map((c) => (
+              <FilterChip
+                key={c.id}
+                active={category === c.id}
+                onClick={() => setCategory(category === c.id ? "" : c.id)}
+              >
+                {c.name}
+              </FilterChip>
+            ))}
+          </div>
+        )}
+
+      </ActionBar>
 
       <ul className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
         {filtered.map((p) => {

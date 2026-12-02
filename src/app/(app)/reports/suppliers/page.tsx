@@ -5,6 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { supplierBalances } from "@/lib/suppliers";
 import { useRequireOwner } from "@/components/require-owner";
 import { ReportHeader } from "@/components/report-header";
+import { ReportTabs } from "@/components/report-tabs";
 import { Button, Money } from "@/components/ui";
 import { formatDay, money, todayInNairobi } from "@/lib/format";
 
@@ -54,15 +55,9 @@ export default function SupplierBalancesReport() {
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 lg:p-6">
-      <div className="no-print">
-        <Link href="/reports" className="inline-block">
-          <Button variant="ghost" className="min-h-12 px-0">
-            ← Back to reports
-          </Button>
-        </Link>
-      </div>
 
       <ReportHeader title="Supplier balances" period={`As at ${formatDay(todayInNairobi())}`} />
+      <ReportTabs current="suppliers" />
 
       <div className="print-plain grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="col-span-2 rounded-2xl border border-line bg-surface p-4 shadow-sm">

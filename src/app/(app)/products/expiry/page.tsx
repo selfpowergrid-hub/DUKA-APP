@@ -5,6 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { expiringStock, EXPIRY_BANDS, EXPIRY_WARN_DAYS, type ExpiryState } from "@/lib/batches";
 import { Button } from "@/components/ui";
 import { formatDay, qty } from "@/lib/format";
+import { ProductTabs } from "@/components/product-tabs";
 
 /**
  * What is dying on the shelf.
@@ -49,6 +50,8 @@ export default function ExpiryPage() {
           Batches still on the shelf, expiring within {EXPIRY_WARN_DAYS} days. Nearest first.
         </p>
       </div>
+
+      <ProductTabs current="expiry" />
 
       {/* Expired stock is not a row in a list. It is a thing to go and remove
           from the shelf, so it gets its own block at the top and says so. */}

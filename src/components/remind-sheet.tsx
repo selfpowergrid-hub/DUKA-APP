@@ -118,7 +118,7 @@ export function RemindSheet({
           <p className="whitespace-pre-wrap text-base">{text}</p>
           <p className="mt-2 text-xs text-muted">
             You can still edit it in WhatsApp before sending. Change the standard wording in
-            Settings.
+            Settings → Reminders.
           </p>
         </div>
       )}

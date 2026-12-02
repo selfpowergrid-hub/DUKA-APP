@@ -426,7 +426,7 @@ export const HELP: HelpSection[] = [
       {
         q: "Adding someone who works for me",
         a: [
-          "Settings, then Assign a new cashier: their email, their name and a password for them. This step needs internet.",
+          "Settings → Staff, then Assign a new cashier: their email, their name and a password for them. This step needs internet.",
           "They get an email asking them to confirm the address. Once they open it, they can sign in on their phone with that email and password — until then the list shows them as Waiting for email, with a button to send it again. This is so nobody else can claim the place you made for them.",
         ],
         keywords: "attendant staff employee worker add user invite cashier confirm email",
@@ -434,7 +434,7 @@ export const HELP: HelpSection[] = [
       {
         q: "Removing someone who no longer works here",
         a: [
-          "Settings, then Remove next to their name. They lose access straight away, even on a phone that is still signed in. Everything they recorded stays, under their name.",
+          "Settings → Staff, then Remove next to their name. They lose access straight away, even on a phone that is still signed in. Everything they recorded stays, under their name.",
           "First let their phone send everything it has — anything still waiting on it is refused once they are removed. If they come back, add the same email again and their old account returns.",
         ],
         keywords: "remove delete fire attendant cashier staff leave access",
@@ -496,7 +496,7 @@ export const HELP: HelpSection[] = [
       {
         q: "How do I install it?",
         a: [
-          "If an Install button appears in Settings, tap it — that is the whole process.",
+          "If an Install button appears in Settings → Help & install, tap it — that is the whole process.",
           "On an iPhone or iPad, Safari does it differently: tap the Share button, then \"Add to Home Screen\".",
           "On a computer, look for an install icon at the right-hand end of the address bar in Chrome or Edge.",
         ],
@@ -506,7 +506,7 @@ export const HELP: HelpSection[] = [
         q: "There is no Install button",
         a: [
           "A browser only offers to install over a secure address — https, or localhost on the same machine. Opening the app by typing another computer's IP address will not offer it.",
-          "Use the address the shop was given, not a numbered address on the network. Settings will tell you which of the two is missing if it still does not appear.",
+          "Use the address the shop was given, not a numbered address on the network. Settings → Help & install will tell you which of the two is missing if it still does not appear.",
         ],
         keywords: "no install button missing cannot install https secure",
       },
@@ -521,7 +521,7 @@ export const HELP: HelpSection[] = [
         q: "It says items are waiting to sync",
         a: [
           "That is normal with no signal. Nothing is lost — it is saved on this phone and goes up on its own when you are online.",
-          "If something is stuck after you have been online a while, Settings shows what it is and why the server refused it.",
+          "If something is stuck after you have been online a while, Settings → Sync shows what it is and why the server refused it.",
         ],
         keywords: "sync pending offline stuck waiting upload",
       },
@@ -542,7 +542,7 @@ export const HELP: HelpSection[] = [
         q: "Losing a phone",
         a: [
           "Anything already synced is safe and appears on any other phone you sign in on.",
-          "Anything that never got online was only on that phone. Settings can share a plain-text list of everything not yet sent — worth doing if a phone is failing.",
+          "Anything that never got online was only on that phone. Settings → Sync can share a plain-text list of everything not yet sent — worth doing if a phone is failing.",
         ],
         keywords: "lost stolen broken phone backup recover data",
       },

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useProducts, isLowStock } from "@/hooks/use-products";
 import { Button, Money } from "@/components/ui";
 import { qty } from "@/lib/format";
+import { ProductTabs } from "@/components/product-tabs";
 
 export default function LowStockPage() {
   const products = useProducts();
@@ -12,6 +13,8 @@ export default function LowStockPage() {
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 lg:p-6">
       <h1 className="text-2xl font-bold lg:text-3xl">Low stock</h1>
+
+      <ProductTabs current="low" />
 
       {low.length === 0 ? (
         <p className="rounded-2xl bg-cash-soft px-4 py-6 text-center font-semibold text-cash-dark">

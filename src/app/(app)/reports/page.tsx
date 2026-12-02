@@ -1,8 +1,6 @@
 "use client";
 
 import { Suspense, useState } from "react";
-import Link from "next/link";
-import { db } from "@/lib/db";
 import { useLiveQuery } from "dexie-react-hooks";
 import { buildReport, comparisonLabel, periodDescription, periodQuery } from "@/lib/reports";
 import { useHistory, usePeriod } from "@/hooks/use-period";
@@ -12,6 +10,7 @@ import { chaseList, debtTotals, AGE_BUCKETS } from "@/lib/debt";
 import { REFUND_REASONS } from "@/lib/types";
 import { Button, Money, Notice } from "@/components/ui";
 import { ReportHeader } from "@/components/report-header";
+import { ReportTabs } from "@/components/report-tabs";
 import { formatDay, money, qty } from "@/lib/format";
 import { MOVEMENT_LABELS } from "@/lib/types";
 import { useSession } from "@/components/session-provider";
@@ -39,7 +38,6 @@ function ReportsScreen() {
   // The chase queue is deliberately NOT scoped to the report period: "who do
   // I ring this week" is a question about now, not about the last 30 days.
   const chase = useLiveQuery(async () => chaseList(), []);
-  const dispensedCount = useLiveQuery(async () => db.dispensing_records.count(), []);
   const debt = useLiveQuery(
     async () => (report ? debtTotals(report.period.dates) : null),
     [report?.period.from, report?.period.to],
@@ -127,51 +125,12 @@ function ReportsScreen() {
         period={periodDescription(report.period)}
       />
 
+      <ReportTabs current="summary" q={q} />
+
       <PeriodPicker period={period} onChange={setPeriod} />
       <HistoryNotice status={history.status} from={history.from} />
       <SaleFlags />
 
-      {/* Navigation, so it sits where navigation belongs: above the summary
-          rather than beneath a screenful of it. These are the only useful
-          thing on the page for a shop with no trade yet, and they used to be
-          the last thing you reached. Compact on purpose — enough to choose
-          between, not a second summary. The chosen period travels with each
-          link, so a drill-down never silently reports a different week from
-          the one on screen. */}
-      <div className="no-print mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
-        <DetailLink
-          href={`/reports/products?${q}`}
-          title="Products"
-          hint="Sold, left, earned"
-        />
-        <DetailLink
-          href={`/reports/stock?${q}`}
-          title="Stock ledger"
-          hint="Opening to closing"
-        />
-        <DetailLink
-          href={`/reports/trading?${q}`}
-          title="Profit & loss"
-          hint="Down to net profit"
-        />
-        <DetailLink href="/expenses" title="Expenses" hint="Rent, wages, transport" />
-        <DetailLink
-          href={`/reports/purchases?${q}`}
-          title="Purchases"
-          hint="Stock bought, how paid"
-        />
-        <DetailLink href="/reports/suppliers" title="Supplier balances" hint="What the shop owes" />
-        {/* Only for a shop that actually dispenses. A duka would never open
-            this, and a permanent link to an empty register teaches people to
-            ignore links. */}
-        {dispensedCount !== undefined && dispensedCount > 0 && (
-          <DetailLink
-            href={`/reports/dispensing?${q}`}
-            title="Dispensing"
-            hint="Prescriptions given"
-          />
-        )}
-      </div>
 
       <div className="print-stack flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
         <div className="flex flex-col gap-4">
@@ -673,27 +632,6 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
-/**
- * One report link.
- *
- * Sized to be chosen between at a glance rather than read: the title carries
- * the meaning and the hint is a reminder, not a description. Five of these have
- * to fit above the summary without becoming a screenful of their own.
- */
-function DetailLink({ href, title, hint }: { href: string; title: string; hint: string }) {
-  return (
-    <Link
-      href={href}
-      className="flex min-h-16 flex-col justify-center rounded-xl border border-line bg-panel px-3 py-2 transition-colors lg:hover:border-brand lg:hover:bg-brand-soft"
-    >
-      <span className="flex items-center justify-between gap-1">
-        <span className="truncate font-semibold">{title}</span>
-        <span className="shrink-0 text-brand-dark">›</span>
-      </span>
-      <span className="block truncate text-sm text-muted">{hint}</span>
-    </Link>
-  );
-}
 
 export default function ReportsPage() {
   return (

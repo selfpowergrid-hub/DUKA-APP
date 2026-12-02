@@ -7,6 +7,7 @@ import { batchTrace, findBatches, type ExpiryState } from "@/lib/batches";
 import { Button, Input, Notice } from "@/components/ui";
 import { ReportHeader } from "@/components/report-header";
 import { formatClock, formatDay, money, qty } from "@/lib/format";
+import { ProductTabs } from "@/components/product-tabs";
 
 /**
  * Recall lookup: type the batch number from the notice, see where it went.
@@ -39,6 +40,8 @@ export default function BatchLookupPage() {
         title="Batch lookup"
         period={trace ? `${trace.productName} · batch ${trace.batch.batch_no}` : undefined}
       />
+
+      <ProductTabs current="batches" />
 
       <div className="no-print">
         <p className="mt-1 text-sm text-muted">

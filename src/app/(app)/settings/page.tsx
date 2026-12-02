@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { signOut } from "@/lib/auth";
@@ -22,6 +22,7 @@ import { InstallButton } from "@/components/install-button";
 import { StaffManagement } from "@/components/staff-management";
 import { useSession } from "@/components/session-provider";
 import { Button, Notice } from "@/components/ui";
+import { SectionTabs, type SectionTab } from "@/components/section-tabs";
 import type { OutboxKind } from "@/lib/types";
 
 const KIND_LABELS: Record<OutboxKind, string> = {
@@ -48,6 +49,17 @@ const KIND_LABELS: Record<OutboxKind, string> = {
 };
 
 export default function SettingsPage() {
+  return (
+    <Suspense fallback={<div className="p-4 text-muted">Loading…</div>}>
+      <SettingsScreen />
+    </Suspense>
+  );
+}
+
+const TABS = ["profile", "staff", "reminders", "sync", "help"] as const;
+type Tab = (typeof TABS)[number];
+
+function SettingsScreen() {
   const { session, refresh } = useSession();
   /** Parked only because the server did not know who sent it — not refused. */
   const waitingOnSignIn = (err: string | null) => {
@@ -65,6 +77,21 @@ export default function SettingsPage() {
   const queue = useLiveQuery(() => db.outbox.toArray(), []) ?? [];
   const archived = useLiveQuery(() => db.discarded.toArray(), []) ?? [];
   const stuck = queue.filter((e) => e.attempts >= MAX_ATTEMPTS);
+
+  // The tab lives in the address, so a link (or a refresh) lands on it. With
+  // none chosen, work the server refused opens on Sync: that is where every
+  // "see Settings" message about stuck items is sending people.
+  const params = useSearchParams();
+  const [chosen, setChosen] = useState<Tab | null>(() => {
+    const t = params.get("tab");
+    return (TABS as readonly string[]).includes(t ?? "") ? (t as Tab) : null;
+  });
+  const wanted: Tab = chosen ?? (stuck.length > 0 ? "sync" : "profile");
+  const tab: Tab = wanted === "staff" && session?.role !== "owner" ? "profile" : wanted;
+  function choose(key: Tab) {
+    setChosen(key);
+    router.replace(`/settings?tab=${key}`, { scroll: false });
+  }
 
   useEffect(() => {
     reminderTemplate().then(setTemplate);
@@ -103,46 +130,59 @@ export default function SettingsPage() {
     }
   }
 
+  const tabs: SectionTab[] = [
+    { key: "profile", label: "Your details", active: tab === "profile", onSelect: () => choose("profile") },
+    ...(session?.role === "owner"
+      ? [{ key: "staff", label: "Staff", active: tab === "staff", onSelect: () => choose("staff") }]
+      : []),
+    { key: "reminders", label: "Reminders", active: tab === "reminders", onSelect: () => choose("reminders") },
+    {
+      key: "sync",
+      label: "Sync",
+      active: tab === "sync",
+      onSelect: () => choose("sync"),
+      count: queue.length,
+      alert: stuck.length > 0,
+    },
+    { key: "help", label: "Help & install", active: tab === "help", onSelect: () => choose("help") },
+  ];
+
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4 lg:p-6">
       <h1 className="text-2xl font-bold lg:text-3xl">Settings</h1>
 
-      <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
-        <p className="text-sm text-muted">Shop</p>
-        <p className="text-lg font-bold">{session?.shop_name}</p>
-        <p className="mt-2 text-sm text-muted">Signed in as</p>
-        <p className="font-semibold">
-          {session?.full_name ?? session?.email}{" "}
-          <span className="font-normal text-muted">({session?.role})</span>
-        </p>
-      </div>
+      <SectionTabs label="Settings" tabs={tabs} />
 
-      {/* Two things every shop needs and nobody goes looking for: how the app
-          works, and the fact that it can be installed at all. */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
-        <h2 className="text-lg font-bold">Help</h2>
+      {tab === "profile" && (
+        <>
+        <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
+          <p className="text-sm text-muted">Shop</p>
+          <p className="text-lg font-bold">{session?.shop_name}</p>
+          <p className="mt-2 text-sm text-muted">Signed in as</p>
+          <p className="font-semibold">
+            {session?.full_name ?? session?.email}{" "}
+            <span className="font-normal text-muted">({session?.role})</span>
+          </p>
+        </div>
+        {msg && <Notice tone="cash">{msg}</Notice>}
+        {error && <Notice>{error}</Notice>}
+
+        <Button variant="danger" size="lg" onClick={out} className="sm:w-48">
+          Sign out
+        </Button>
         <p className="text-sm text-muted">
-          How the app works, in the order things come up. It works with no internet, so it is
-          there when you actually need it.
+          Signing out erases this device&apos;s local copy, so it is blocked while sales are still
+          waiting to sync.
         </p>
-        <Link href="/help">
-          <Button variant="neutral" className="sm:w-56">
-            Open help
-          </Button>
-        </Link>
-      </div>
+        </>
+      )}
 
-      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
-        <h2 className="text-lg font-bold">Install the app</h2>
-        <InstallButton />
-      </div>
-
-      {session?.role === "owner" && <StaffManagement />}
+      {tab === "staff" && session?.role === "owner" && <StaffManagement />}
 
       {/* The reminder message. Kept here rather than on the Debts screen so the
           owner sets it once when they have a minute, not while a customer is
           waiting at the counter. */}
-      {template != null && (
+      {tab === "reminders" && template != null && (
         <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
           <h2 className="text-lg font-bold">Reminder message</h2>
           <p className="text-sm text-muted">
@@ -186,154 +226,174 @@ export default function SettingsPage() {
         </div>
       )}
 
-      <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
-        <h2 className="text-lg font-bold">Sync queue</h2>
-        <p className="mt-1 text-sm text-muted">
-          {queue.length === 0
-            ? "Everything on this device has reached the server."
-            : `${queue.length} item(s) waiting.`}
-        </p>
+      {tab === "sync" && (
+        <>
+        <div className="rounded-2xl border border-line bg-surface shadow-sm p-4">
+          <h2 className="text-lg font-bold">Sync queue</h2>
+          <p className="mt-1 text-sm text-muted">
+            {queue.length === 0
+              ? "Everything on this device has reached the server."
+              : `${queue.length} item(s) waiting.`}
+          </p>
 
-        {/* A phone that dies takes its unsynced records with it — that is
-            inherent to working offline and cannot be engineered away. What it
-            can be is recoverable: one share turns a lost phone into an
-            afternoon of retyping instead of lost sales and lost debts. */}
-        {(queue.length > 0 || archived.length > 0) && (
-          <>
-            <ul className="mt-3 flex flex-col gap-1">
-              {queue.slice(0, 12).map((e) => (
-                <li key={e.seq} className="flex items-baseline justify-between gap-2 text-sm">
-                  <span className={isMoneyEntry(e) ? "font-semibold" : "text-muted"}>
-                    {describeEntry(e)}
-                  </span>
-                  <span className="shrink-0 text-xs text-muted">
-                    {e.attempts >= MAX_ATTEMPTS ? "rejected" : "waiting"}
-                  </span>
-                </li>
-              ))}
-              {queue.length > 12 && (
-                <li className="text-sm text-muted">…and {queue.length - 12} more</li>
-              )}
-            </ul>
-            <Button variant="neutral" className="mt-3 min-h-12 text-sm" onClick={exportUnsynced}>
-              Save a copy of everything not yet sent
-            </Button>
-          </>
-        )}
+          {/* A phone that dies takes its unsynced records with it — that is
+              inherent to working offline and cannot be engineered away. What it
+              can be is recoverable: one share turns a lost phone into an
+              afternoon of retyping instead of lost sales and lost debts. */}
+          {(queue.length > 0 || archived.length > 0) && (
+            <>
+              <ul className="mt-3 flex flex-col gap-1">
+                {queue.slice(0, 12).map((e) => (
+                  <li key={e.seq} className="flex items-baseline justify-between gap-2 text-sm">
+                    <span className={isMoneyEntry(e) ? "font-semibold" : "text-muted"}>
+                      {describeEntry(e)}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted">
+                      {e.attempts >= MAX_ATTEMPTS ? "rejected" : "waiting"}
+                    </span>
+                  </li>
+                ))}
+                {queue.length > 12 && (
+                  <li className="text-sm text-muted">…and {queue.length - 12} more</li>
+                )}
+              </ul>
+              <Button variant="neutral" className="mt-3 min-h-12 text-sm" onClick={exportUnsynced}>
+                Save a copy of everything not yet sent
+              </Button>
+            </>
+          )}
 
-        {stuck.length > 0 && (
-          <div className="mt-4 flex flex-col gap-2 border-t border-line pt-4">
-            <p className="text-sm text-muted">
-              The server would not accept {stuck.length} item{stuck.length === 1 ? "" : "s"}.
-              Nothing was lost — they stay on this device until you decide what to do with them.
-            </p>
-            <ul className="flex flex-col gap-2">
-              {stuck.map((e) => (
-                <li key={e.seq} className="rounded-xl bg-danger-soft p-3">
-                  <p className="font-semibold text-danger">{KIND_LABELS[e.kind]}</p>
-                  <p className="text-sm text-danger">{describeEntry(e)}</p>
-                  <p className="mt-1 text-sm text-danger">
-                    {describeSyncError(e.last_error ?? "Unknown error")}
-                  </p>
-
-                  {confirmDiscard === e.seq ? (
-                    <div className="mt-2 flex flex-col gap-2">
-                      {/* Money gets a real confirmation. Stopping delivery of a
-                          sale or a debt means it exists on this phone and
-                          nowhere else — on the owner's device it simply is not
-                          there, and no shop can be expected to notice that. */}
-                      <p className="text-sm font-semibold text-danger">
-                        {isMoneyEntry(e)
-                          ? `This is money: ${describeEntry(e)}. It will stop trying to reach the server and will only exist on this device. Kept in the archive below so you can still see it or try again.`
-                          : "It will stop trying to reach the server. Kept in the archive below."}
-                      </p>
-                      <div className="flex gap-2">
-                        <Button
-                          variant="danger"
-                          className="min-h-12 px-3 text-sm"
-                          disabled={discarding === e.seq}
-                          onClick={() => discard(e.seq!)}
-                        >
-                          {discarding === e.seq ? "Stopping…" : "Yes, stop sending it"}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          className="min-h-12 px-3 text-sm"
-                          onClick={() => setConfirmDiscard(null)}
-                        >
-                          Keep trying
-                        </Button>
-                      </div>
-                    </div>
-                  ) : waitingOnSignIn(e.last_error) ? (
-                    // Held back only because the server did not know who sent
-                    // it. Discarding would throw away good work; signing in
-                    // again sends it. So the button is not offered at all.
-                    <p className="mt-2 text-sm font-semibold text-ink">
-                      Nothing is wrong with this item. Sign in again at the top of the screen and it
-                      sends by itself.
+          {stuck.length > 0 && (
+            <div className="mt-4 flex flex-col gap-2 border-t border-line pt-4">
+              <p className="text-sm text-muted">
+                The server would not accept {stuck.length} item{stuck.length === 1 ? "" : "s"}.
+                Nothing was lost — they stay on this device until you decide what to do with them.
+              </p>
+              <ul className="flex flex-col gap-2">
+                {stuck.map((e) => (
+                  <li key={e.seq} className="rounded-xl bg-danger-soft p-3">
+                    <p className="font-semibold text-danger">{KIND_LABELS[e.kind]}</p>
+                    <p className="text-sm text-danger">{describeEntry(e)}</p>
+                    <p className="mt-1 text-sm text-danger">
+                      {describeSyncError(e.last_error ?? "Unknown error")}
                     </p>
-                  ) : (
+
+                    {confirmDiscard === e.seq ? (
+                      <div className="mt-2 flex flex-col gap-2">
+                        {/* Money gets a real confirmation. Stopping delivery of a
+                            sale or a debt means it exists on this phone and
+                            nowhere else — on the owner's device it simply is not
+                            there, and no shop can be expected to notice that. */}
+                        <p className="text-sm font-semibold text-danger">
+                          {isMoneyEntry(e)
+                            ? `This is money: ${describeEntry(e)}. It will stop trying to reach the server and will only exist on this device. Kept in the archive below so you can still see it or try again.`
+                            : "It will stop trying to reach the server. Kept in the archive below."}
+                        </p>
+                        <div className="flex gap-2">
+                          <Button
+                            variant="danger"
+                            className="min-h-12 px-3 text-sm"
+                            disabled={discarding === e.seq}
+                            onClick={() => discard(e.seq!)}
+                          >
+                            {discarding === e.seq ? "Stopping…" : "Yes, stop sending it"}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            className="min-h-12 px-3 text-sm"
+                            onClick={() => setConfirmDiscard(null)}
+                          >
+                            Keep trying
+                          </Button>
+                        </div>
+                      </div>
+                    ) : waitingOnSignIn(e.last_error) ? (
+                      // Held back only because the server did not know who sent
+                      // it. Discarding would throw away good work; signing in
+                      // again sends it. So the button is not offered at all.
+                      <p className="mt-2 text-sm font-semibold text-ink">
+                        Nothing is wrong with this item. Sign in again at the top of the screen and it
+                        sends by itself.
+                      </p>
+                    ) : (
+                      <Button
+                        variant="neutral"
+                        className="mt-2 min-h-12 px-3 text-sm"
+                        onClick={() => setConfirmDiscard(e.seq!)}
+                      >
+                        Stop trying to send this
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* The archive. The cause of a rejection is usually fixable — a
+              renamed product, a promoted user — and when it is, the record
+              should go where it always belonged. */}
+          {archived.length > 0 && (
+            <div className="mt-4 flex flex-col gap-2 border-t border-line pt-4">
+              <h3 className="font-bold">Given up on ({archived.length})</h3>
+              <p className="text-sm text-muted">
+                Still here, still on this device. Fix whatever the server objected to, then try
+                again.
+              </p>
+              <ul className="flex flex-col gap-2">
+                {archived.map((a) => (
+                  <li
+                    key={a.id}
+                    className="flex flex-col gap-2 rounded-xl bg-panel p-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold">{a.summary}</p>
+                      <p className="text-sm text-muted">
+                        {describeSyncError(a.last_error ?? "Unknown error")}
+                      </p>
+                    </div>
                     <Button
                       variant="neutral"
-                      className="mt-2 min-h-12 px-3 text-sm"
-                      onClick={() => setConfirmDiscard(e.seq!)}
+                      className="min-h-12 shrink-0 px-3 text-sm"
+                      onClick={() => requeueDiscarded(a.id)}
                     >
-                      Stop trying to send this
+                      Try again
                     </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
 
-        {/* The archive. The cause of a rejection is usually fixable — a
-            renamed product, a promoted user — and when it is, the record
-            should go where it always belonged. */}
-        {archived.length > 0 && (
-          <div className="mt-4 flex flex-col gap-2 border-t border-line pt-4">
-            <h3 className="font-bold">Given up on ({archived.length})</h3>
-            <p className="text-sm text-muted">
-              Still here, still on this device. Fix whatever the server objected to, then try
-              again.
-            </p>
-            <ul className="flex flex-col gap-2">
-              {archived.map((a) => (
-                <li
-                  key={a.id}
-                  className="flex flex-col gap-2 rounded-xl bg-panel p-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0">
-                    <p className="font-semibold">{a.summary}</p>
-                    <p className="text-sm text-muted">
-                      {describeSyncError(a.last_error ?? "Unknown error")}
-                    </p>
-                  </div>
-                  <Button
-                    variant="neutral"
-                    className="min-h-12 shrink-0 px-3 text-sm"
-                    onClick={() => requeueDiscarded(a.id)}
-                  >
-                    Try again
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+        {msg && <Notice tone="cash">{msg}</Notice>}
+        {error && <Notice>{error}</Notice>}
+        </>
+      )}
+
+      {tab === "help" && (
+        <>
+      {/* Two things every shop needs and nobody goes looking for: how the app
+          works, and the fact that it can be installed at all. */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
+        <h2 className="text-lg font-bold">Help</h2>
+        <p className="text-sm text-muted">
+          How the app works, in the order things come up. It works with no internet, so it is
+          there when you actually need it.
+        </p>
+        <Link href="/help">
+          <Button variant="neutral" className="sm:w-56">
+            Open help
+          </Button>
+        </Link>
       </div>
 
-      {msg && <Notice tone="cash">{msg}</Notice>}
-      {error && <Notice>{error}</Notice>}
-
-      <Button variant="danger" size="lg" onClick={out} className="sm:w-48">
-        Sign out
-      </Button>
-      <p className="text-sm text-muted">
-        Signing out erases this device&apos;s local copy, so it is blocked while sales are still
-        waiting to sync.
-      </p>
+      <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface shadow-sm p-4">
+        <h2 className="text-lg font-bold">Install the app</h2>
+        <InstallButton />
+      </div>
+        </>
+      )}
     </div>
   );
 }

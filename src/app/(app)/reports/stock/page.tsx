@@ -4,12 +4,13 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
-import { periodDescription } from "@/lib/reports";
+import { periodDescription, periodQuery } from "@/lib/reports";
 import { useHistory, usePeriod } from "@/hooks/use-period";
 import { HistoryNotice, PeriodPicker } from "@/components/period-picker";
 import { productLines, stockCard } from "@/lib/report-detail";
 import { Button, Input, Money } from "@/components/ui";
 import { ReportHeader } from "@/components/report-header";
+import { ReportTabs } from "@/components/report-tabs";
 import { formatClock, formatDay, money, qty } from "@/lib/format";
 import { MOVEMENT_LABELS } from "@/lib/types";
 
@@ -47,21 +48,9 @@ function StockLedger() {
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4 lg:p-6">
-      {/* The back link sits ABOVE the letterhead rather than beside it: the
-          letterhead has to span the page and survive printing, and this does
-          not print at all. */}
-      <div className="no-print">
-        {/* inline-block on the anchor itself: an inline <a> collapses to the
-            line height, so the tap target was 21px even though the button
-            inside it was 48. It used to be stretched by a flex parent. */}
-        <Link href="/reports" className="inline-block">
-          <Button variant="ghost" className="min-h-12 px-0">
-            ← Back to reports
-          </Button>
-        </Link>
-      </div>
 
       <ReportHeader title="Stock ledger" period={periodDescription(period)} />
+      <ReportTabs current="stock" q={periodQuery(period)} />
 
       <PeriodPicker period={period} onChange={setPeriod} />
       <HistoryNotice status={history.status} from={history.from} />

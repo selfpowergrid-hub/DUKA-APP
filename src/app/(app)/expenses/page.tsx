@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { saveExpense, voidExpense } from "@/lib/store";
 import { useSession } from "@/components/session-provider";
 import { Button, Field, Input, Money, Notice } from "@/components/ui";
+import { ReportTabs } from "@/components/report-tabs";
 import { formatDay, money, todayInNairobi } from "@/lib/format";
 import {
   EXPENSE_CATEGORIES,
@@ -104,6 +105,8 @@ export default function ExpensesPage() {
           so it is not double counted.
         </p>
       </div>
+
+      <ReportTabs current="expenses" />
 
       <form onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-line bg-surface shadow-sm p-4">
         <Field label="What was it for?">

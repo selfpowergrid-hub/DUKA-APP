@@ -188,13 +188,13 @@ export async function signOut(): Promise<void> {
       throw new Error(
         `${pending} item${pending === 1 ? "" : "s"} still syncing and ${stuck.length} the ` +
           `server would not accept. Connect to the internet, then resolve the rejected ones ` +
-          `in Settings before signing out.`,
+          `in Settings → Sync before signing out.`,
       );
     }
     if (stuck.length > 0) {
       throw new Error(
         `${stuck.length} item${stuck.length === 1 ? "" : "s"} the server would not accept. ` +
-          `Resolve them in Settings before signing out — they will not clear by waiting.`,
+          `Resolve them in Settings → Sync before signing out — they will not clear by waiting.`,
       );
     }
     throw new Error(

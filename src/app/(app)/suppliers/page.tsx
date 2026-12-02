@@ -6,6 +6,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { saveSupplier, supplierBalances } from "@/lib/suppliers";
 import { useRequireOwner } from "@/components/require-owner";
 import { Button, Field, Input, Money, Notice, SearchInput } from "@/components/ui";
+import { ActionBar } from "@/components/section-tabs";
 import { formatDay, money, todayInNairobi } from "@/lib/format";
 
 /** Whole days between two business dates. */
@@ -75,14 +76,6 @@ export default function SuppliersPage() {
           </Link>
           <h1 className="text-2xl font-bold lg:text-3xl">Suppliers</h1>
         </div>
-        <div className="flex gap-2">
-          <Button variant="neutral" onClick={() => setAdding((v) => !v)}>
-            {adding ? "Cancel" : "+ Add supplier"}
-          </Button>
-          <Link href="/purchases/new">
-            <Button>Record a purchase</Button>
-          </Link>
-        </div>
       </div>
 
       <div className="rounded-2xl border border-line bg-surface p-4 shadow-sm">
@@ -92,6 +85,22 @@ export default function SuppliersPage() {
           {owingTo === 0 ? "Nothing outstanding." : `${owingTo} supplier${owingTo === 1 ? "" : "s"}`}
         </p>
       </div>
+
+      <ActionBar>
+        {balances.length > 0 && (
+          <div className="md:min-w-56 md:flex-1">
+            <SearchInput value={search} onChange={setSearch} placeholder="Search by name or phone" />
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-2 md:flex md:shrink-0">
+          <Button variant="neutral" onClick={() => setAdding((v) => !v)}>
+            {adding ? "Cancel" : "+ Add supplier"}
+          </Button>
+          <Link href="/purchases/new">
+            <Button className="w-full">Record a purchase</Button>
+          </Link>
+        </div>
+      </ActionBar>
 
       {adding && (
         <form onSubmit={add} className="flex flex-col gap-3 rounded-2xl border-2 border-brand bg-surface p-4 shadow-sm">
@@ -112,10 +121,6 @@ export default function SuppliersPage() {
             {busy ? "Saving…" : "Save supplier"}
           </Button>
         </form>
-      )}
-
-      {balances.length > 0 && (
-        <SearchInput value={search} onChange={setSearch} placeholder="Search by name or phone" />
       )}
 
       {balances.length === 0 ? (
