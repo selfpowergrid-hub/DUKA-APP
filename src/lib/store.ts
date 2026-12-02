@@ -7,6 +7,7 @@ import { DEFAULT_TEMPLATE } from "./remind";
 import { supabase } from "./supabase";
 import { businessDate, qty } from "./format";
 import { kick, outboxEntry } from "./sync";
+import { uuid } from "./uuid";
 import { REFUND_REASONS } from "./types";
 import type {
   AdjustmentReason,
@@ -41,15 +42,6 @@ import type {
   Unit,
 } from "./types";
 
-export function uuid(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
-  // Fallback for older Android WebViews without crypto.randomUUID
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === "x" ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-}
 
 export async function requireSession(): Promise<Session> {
   const s = await metaGet<Session>(META_KEYS.session);
@@ -1870,3 +1862,6 @@ export async function dayTotals(date: string): Promise<DayTotals> {
     ),
   };
 }
+
+// Re-exported: every screen imports uuid from here.
+export { uuid };

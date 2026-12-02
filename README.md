@@ -40,7 +40,8 @@ Create a project at [supabase.com](https://supabase.com), then in **SQL Editor**
 21. `supabase/migrations/0017b_supplier_credit_notes.sql` — supplier credit notes and returns
 22. `supabase/migrations/0018_security_hardening.sql` — staff deactivation, sale checks, locked-down functions
 23. `supabase/migrations/0019_confirm_staff_email.sql` — invited staff confirm their email first. **Only once Supabase can email your staff** (custom SMTP) and *Confirm email* is on — see *Staff accounts*
-24. `supabase/seed.sql` — 20 realistic duka products with opening stock
+24. `supabase/migrations/0020_activity_log.sql` — the owner's activity log; repeated M-Pesa codes noted
+25. `supabase/seed.sql` — 20 realistic duka products with opening stock
 
 **0003a/0003b, 0007a/0007b, 0009a/0009b and 0017a/0017b must each be run as two separate statements**, not pasted
 together: a new enum value cannot be used in the transaction that adds it, and the `b` file's
@@ -305,6 +306,32 @@ be typed, so a note means the price changed while that phone was offline, or the
 come from the till. Owners see them under *Sales to check* on Reports and mark each one checked;
 nothing is deleted. Cashiers and other shops cannot see them, and nobody can write one by hand.
 If the check itself ever errors, the sale is kept and a warning logged.
+
+**The activity log (`0020`).** The ledgers already record the money — sales, refunds, stock, debts,
+expenses — each with who recorded it. What they did not record were the decisions *around* the
+money, which is where a till is usually bent: a price lowered for an hour and put back, a cashier
+removed or brought back, a sale given up on before it ever reached the server. `activity_log` holds
+those, written by triggers on `products`, `product_portions`, `users` and `pending_invites`, so it
+records a change however it arrived. Two deliberate gaps: a change made *inside another trigger*
+(`pg_trigger_depth() > 1`) is the stock ledger moving quantity and weighted-average cost, which is
+arithmetic rather than anyone's decision and is already in `stock_movements`; and an invite that
+disappears because it was *used* is not a revocation — that check runs at commit, so it is right for
+both 0015's sign-up order (invite deleted first) and 0019's (user added first).
+
+Work given up on happens on the phone, so the phone reports it: discarding or re-queueing an outbox
+entry queues an `activity` entry, sent through `log_event()` — the only way a client writes to the
+log, limited to those two actions and to known, length-capped fields, idempotent on the client's id.
+A discard made offline is therefore still recorded once the phone is back.
+
+Only the owner can read it (*Manage → Activity log*). Nobody can change it: clients have no write
+grants at all (`TRUNCATE` included, which RLS does not cover), and a trigger refuses `UPDATE`,
+`DELETE` and `TRUNCATE` even from the database administrator. `actor_id` deliberately has no
+foreign key — a log line must never fail to be written.
+
+**A repeated M-Pesa code (`0020`).** `check_sale` also notes a sale whose M-Pesa code (case and
+spaces ignored) was already used on another sale *in the same shop*, pointing at it. One payment
+counted for two sales is the classic way to pocket the second customer's cash. Whichever sale
+reaches the server second is the one noted, since phones sync in any order.
 
 **Photos are WebP, JPEG or PNG (`0018`).** An SVG is a document that can carry script. The app
 also now measures the encoded photo — what the database actually limits — instead of the raw file,

@@ -448,6 +448,22 @@ export const HELP: HelpSection[] = [
         keywords: "sales to check flagged below price discount mismatch fraud suspicious",
       },
       {
+        q: "The same M-Pesa code on two sales",
+        a: [
+          "If an M-Pesa code is typed on a sale when it was already used on another, that sale appears under Sales to check, pointing at the first one.",
+          "One payment cannot pay for two sales. Sometimes it is an honest slip — the code from the wrong message. Sometimes it is how the second customer's cash goes missing. Check the M-Pesa statement for that code.",
+        ],
+        keywords: "mpesa code twice duplicate repeated same payment fraud",
+      },
+      {
+        q: "Seeing who changed a price, or removed someone",
+        a: [
+          "Manage, then Activity log. It lists every price change, every product added or removed, every cashier invited, joined, removed or brought back — and any unsent sale a phone gave up on — with who did it and when.",
+          "Nobody can edit or delete it, including you. It needs the internet to open.",
+        ],
+        keywords: "activity log audit history who changed price staff discarded unsent",
+      },
+      {
         q: "What can an attendant not do?",
         a: [
           "Reverse a sale, record an expense, write off a debt, or change prices and products. Those are money leaving with nothing coming back, which is the hardest thing to check afterwards.",

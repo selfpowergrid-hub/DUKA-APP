@@ -126,7 +126,7 @@ expect(
   notCallable.join(", "),
 );
 
-const INTERNAL = ["seed_default_units", "recompute_product_quantity", "join_invited_shop",
+const INTERNAL = ["seed_default_units", "recompute_product_quantity", "join_invited_shop", "write_activity",
   "handle_new_user", "handle_user_confirmed", "auto_confirm_user", "check_sale"];
 const leaked = fns.filter((f) => INTERNAL.includes(f.proname) && f.authd);
 expect(
@@ -286,7 +286,7 @@ for (const [name, sql] of Object.entries(OWNER_ONLY)) {
 // =========================================================================
 let n = 0;
 const id = () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
-async function sell(who, lines, total) {
+async function sell(who, lines, total, mpesa = null) {
   const saleId = id();
   const now = new Date().toISOString();
   const items = lines.map((l) => ({
@@ -312,8 +312,9 @@ async function sell(who, lines, total) {
       JSON.stringify({
         id: saleId,
         total: sum,
-        payment_method: "cash",
-        amount_tendered: sum + 100,
+        payment_method: mpesa === null ? "cash" : "mpesa",
+        amount_tendered: mpesa === null ? sum + 100 : null,
+        mpesa_code: mpesa,
         business_date: now.slice(0, 10),
         created_at: now,
       }),
@@ -440,6 +441,169 @@ const svg = await refused(() =>
 expect("an SVG 'photo' is refused", /product_images_data_type/i.test(svg ?? ""), svg);
 const webp = await refused(() => photo("data:image/webp;base64," + "A".repeat(64)));
 expect("a WebP photo is accepted", webp === null, webp);
+
+// =========================================================================
+// 7. A repeated M-Pesa code (0020)
+// =========================================================================
+const firstPay = await sell(owner, [{ product: PRODUCT, price: 200, qty: 1 }], undefined, "QWE123ABCD");
+expect(
+  "the first sale with an M-Pesa code is not noted",
+  !(await flagsOf(firstPay)).some((f) => f.kind === "duplicate_mpesa_code"),
+);
+const secondPay = await sell(owner, [{ product: PRODUCT, price: 200, qty: 2 }], undefined, " qwe123abcd ");
+const dup = (
+  await q("select related_sale_id from public.sale_flags where sale_id=$1 and kind='duplicate_mpesa_code'", [secondPay])
+).rows;
+expect(
+  "the same code on a second sale is noted, pointing at the first (case and spaces ignored)",
+  dup.length === 1 && dup[0].related_sale_id === firstPay,
+  JSON.stringify(dup),
+);
+const otherPay = await sell(owner, [{ product: PRODUCT, price: 200, qty: 1 }], undefined, "ZXC987LKJH");
+expect("a different code is not noted", (await flagsOf(otherPay)).length === 0);
+const shopBProduct = "00000000-0000-4000-8000-0000000000b1";
+await q(
+  `insert into public.products (id, shop_id, name, unit, buying_price, selling_price) values ($1, $2, 'Sukari', 'kg', 100, 150)`,
+  [shopBProduct, shopB],
+);
+await q(
+  `insert into public.stock_movements (id, shop_id, product_id, user_id, delta, reason, buying_price, created_at)
+   values (gen_random_uuid(), $1, $2, $3, 10, 'restock', 100, now())`,
+  [shopB, shopBProduct, ownerB],
+);
+const elsewhere = await sell(ownerB, [{ product: shopBProduct, price: 150, qty: 1 }], undefined, "QWE123ABCD");
+expect("the same code in ANOTHER shop is not this shop's business", (await flagsOf(elsewhere)).length === 0);
+
+// =========================================================================
+// 8. The activity log (0020)
+// =========================================================================
+const log = async (action, where = "") =>
+  (await q(`select * from public.activity_log where action = $1 ${where} order by at`, [action])).rows;
+
+await as(owner, () => q("update public.products set selling_price = 220 where id = $1", [PRODUCT]));
+const priceLog = (await log("product_changed")).filter((e) => e.entity_id === PRODUCT);
+expect(
+  "an owner's price change is logged with the old and new price, and who made it",
+  priceLog.length === 1 &&
+    JSON.stringify(priceLog[0].detail.changes.selling_price.map(Number)) === "[200,220]" &&
+    priceLog[0].actor_id === owner,
+  JSON.stringify(priceLog.map((e) => e.detail)),
+);
+const before2 = (await log("product_changed")).length;
+await q(
+  `insert into public.stock_movements (id, shop_id, product_id, user_id, delta, reason, buying_price, created_at)
+   values (gen_random_uuid(), $1, $2, $3, 50, 'restock', 190, now())`,
+  [shopA, PRODUCT, owner],
+);
+const avgCost = Number((await q("select buying_price from public.products where id=$1", [PRODUCT])).rows[0].buying_price);
+expect(
+  "a delivery moving the average cost is NOT logged as a price change (it is arithmetic, and in the stock ledger)",
+  avgCost !== 150 && (await log("product_changed")).length === before2,
+  `cost now ${avgCost}`,
+);
+await sell(owner, [{ product: PRODUCT, price: 220, qty: 1 }]);
+expect("a sale changes no product in the log", (await log("product_changed")).length === before2);
+
+await as(owner, () =>
+  q("update public.product_portions set price = 130 where product_id = $1", [PORTIONED]),
+);
+const portionLog = await log("portion_changed");
+expect(
+  "a measure's price change is logged",
+  portionLog.length === 1 && JSON.stringify(portionLog[0].detail.price.map(Number)) === "[140,130]",
+  JSON.stringify(portionLog.map((e) => e.detail)),
+);
+
+const emailsFor = async (action) => (await log(action)).map((e) => e.detail.email);
+expect("invitations are logged", (await emailsFor("staff_invited")).includes("kamau@a.ke"));
+expect("a revoked invitation is logged", (await emailsFor("invite_revoked")).includes("gone@a.ke"));
+expect(
+  "an invitation that was USED is not logged as revoked",
+  !(await emailsFor("invite_revoked")).includes("kamau@a.ke"),
+);
+expect("joining is logged", (await emailsFor("staff_joined")).includes("kamau@a.ke"));
+expect(
+  "removal is logged, as the owner",
+  (await log("staff_removed")).some((e) => e.entity_id === att && e.actor_id === owner),
+);
+expect("reinstating is logged", (await log("staff_reinstated")).some((e) => e.entity_id === att));
+
+// The live database still signs staff up with 0015's trigger, which deletes the
+// invite BEFORE adding the user. The revoked-or-used check must hold for that
+// order too.
+await as(owner, () => q("select public.create_attendant('legacy@a.ke')"));
+await q("alter table auth.users disable trigger all");
+const legacy = (await q("insert into auth.users (email) values ('legacy@a.ke') returning id")).rows[0].id;
+await q("alter table auth.users enable trigger all");
+await db.transaction(async (tx) => {
+  await tx.query("delete from public.pending_invites where email = 'legacy@a.ke'");
+  await tx.query(
+    "insert into public.users (id, shop_id, role, full_name, email) values ($1, $2, 'attendant', 'Legacy', 'legacy@a.ke')",
+    [legacy, shopA],
+  );
+});
+expect(
+  "with 0015's order (invite deleted first), a used invite is still not called revoked",
+  !(await emailsFor("invite_revoked")).includes("legacy@a.ke") &&
+    (await emailsFor("staff_joined")).includes("legacy@a.ke"),
+);
+
+// The phone's own record of giving up on unsent work.
+const discardId = "00000000-0000-4000-8000-00000000d15c";
+const discard = () =>
+  as(att, () =>
+    q("select public.log_event($1::jsonb)", [
+      JSON.stringify({
+        id: discardId,
+        action: "unsent_discarded",
+        entity_id: "00000000-0000-4000-8000-00000000aaaa",
+        detail: { kind: "sale", summary: "Sale of KES 500 (cash)", amount: 500, error: "x".repeat(2000), happened_at: new Date().toISOString(), evil: "ignored" },
+      }),
+    ]),
+  );
+await discard();
+await discard();
+const discards = await log("unsent_discarded");
+expect(
+  "a cashier giving up on an unsent sale is logged, as them, once however often the phone retries",
+  discards.length === 1 && discards[0].actor_id === att && discards[0].detail.summary === "Sale of KES 500 (cash)",
+);
+expect(
+  "…keeping only known fields, cut short",
+  !("evil" in discards[0].detail) && discards[0].detail.error.length === 300,
+);
+const forged = await refused(() =>
+  as(att, () =>
+    q("select public.log_event($1::jsonb)", [JSON.stringify({ id: id(), action: "staff_removed", detail: {} })]),
+  ),
+);
+expect("a device cannot write any other kind of entry", /cannot be recorded/i.test(forged ?? ""), forged);
+
+const total = (await q("select count(*)::int as n from public.activity_log where shop_id=$1", [shopA])).rows[0].n;
+expect(
+  "the owner reads their shop's log",
+  (await as(owner, () => q("select count(*)::int as n from public.activity_log"))).rows[0].n === total && total > 5,
+);
+expect(
+  "a cashier cannot read it",
+  (await as(att, () => q("select count(*)::int as n from public.activity_log"))).rows[0].n === 0,
+);
+expect(
+  "another shop cannot read it",
+  (await as(ownerB, () => q("select count(*)::int as n from public.activity_log where shop_id = $1", [shopA]))).rows[0].n === 0,
+);
+for (const [what, sql] of [
+  ["edit", "update public.activity_log set detail = '{}'::jsonb"],
+  ["delete", "delete from public.activity_log"],
+  ["add to", "insert into public.activity_log (shop_id, action) values ('" + shopA + "', 'staff_removed')"],
+]) {
+  const msg = await refused(() => as(owner, () => q(sql)));
+  expect(`even the owner cannot ${what} the log`, /permission denied/i.test(msg ?? ""), msg ?? "allowed");
+}
+const superDelete = await refused(() => q("delete from public.activity_log"));
+expect("…nor can the database's own administrator", /cannot be changed/i.test(superDelete ?? ""), superDelete);
+const superTruncate = await refused(() => q("truncate public.activity_log"));
+expect("…not even by truncating it", /cannot be changed/i.test(superTruncate ?? ""), superTruncate);
 
 console.log(failures ? `\n${failures} SECURITY CHECK(S) FAILED` : "\nALL SECURITY CHECKS PASSED");
 process.exit(failures ? 1 : 0);

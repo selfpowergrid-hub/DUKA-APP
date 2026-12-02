@@ -5,6 +5,7 @@ import { isAuthRetryableFetchError, type SupabaseClient } from "@supabase/supaba
 import { supabase, isSupabaseConfigured } from "./supabase";
 import { MONEY_KINDS } from "./types";
 import type { DiscardedEntry, OutboxEntry, Product, Session } from "./types";
+import { uuid } from "./uuid";
 
 /**
  * Sync engine.
@@ -173,7 +174,52 @@ export function describeEntry(entry: OutboxEntry): string {
       return `Supplier credit of KES ${Math.round(Number(c?.amount ?? 0)).toLocaleString("en-KE")}` +
         (c?.credit_ref ? ` (${c.credit_ref})` : "");
     }
+    case "activity":
+      return "A line for the activity log";
   }
+}
+
+/** The money in an entry, where there is one, for the activity log. */
+function amountOf(entry: OutboxEntry): number | null {
+  const p = entry.payload as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  switch (entry.kind) {
+    case "sale":
+      return n((p.sale as { total?: unknown } | undefined)?.total);
+    case "refund":
+      return n((p.refund as { amount?: unknown } | undefined)?.amount);
+    case "purchase":
+      return n((p.purchase as { total?: unknown } | undefined)?.total);
+    case "supplier_credit":
+      return n((p.credit as { amount?: unknown } | undefined)?.amount);
+    case "debt_entry":
+    case "expense":
+    case "supplier_payment":
+      return n(p.amount);
+    default:
+      return null;
+  }
+}
+
+/**
+ * Tell the owner's activity log that this phone gave up on, or re-queued, a
+ * piece of work. Without it a sale discarded before it ever reached the
+ * server leaves no trace anywhere but the phone that discarded it.
+ */
+function activityEntry(action: "unsent_discarded" | "unsent_requeued", entry: OutboxEntry): OutboxEntry {
+  const id = uuid();
+  return outboxEntry("activity", id, {
+    id,
+    action,
+    entity_id: entry.entity_id,
+    detail: {
+      kind: entry.kind,
+      summary: describeEntry(entry),
+      amount: amountOf(entry),
+      error: entry.last_error,
+      happened_at: new Date().toISOString(),
+    },
+  });
 }
 
 /**
@@ -206,8 +252,11 @@ export async function discardOutboxEntry(seq: number): Promise<void> {
   await db.transaction("rw", [db.outbox, db.discarded], async () => {
     await db.discarded.put(archived);
     await db.outbox.delete(seq);
+    // A log line about a log line would never end.
+    if (entry.kind !== "activity") await db.outbox.add(activityEntry("unsent_discarded", entry));
   });
   await refreshCounts();
+  kick();
 }
 
 /**
@@ -220,8 +269,12 @@ export async function requeueDiscarded(id: string): Promise<void> {
   if (!archived) return;
 
   await db.transaction("rw", [db.outbox, db.discarded], async () => {
-    await db.outbox.add(outboxEntry(archived.kind, archived.entity_id, archived.payload));
+    const again = outboxEntry(archived.kind, archived.entity_id, archived.payload);
+    await db.outbox.add(again);
     await db.discarded.delete(id);
+    if (archived.kind !== "activity") {
+      await db.outbox.add(activityEntry("unsent_requeued", { ...again, last_error: archived.last_error }));
+    }
   });
   await refreshCounts();
   kick();
@@ -396,6 +449,11 @@ async function pushEntry(entry: OutboxEntry): Promise<void> {
         p_refund: body.refund,
         p_movements: body.movements,
       });
+      if (error) throw new Error(error.message);
+      return;
+    }
+    case "activity": {
+      const { error } = await sb.rpc("log_event", { p_event: payload });
       if (error) throw new Error(error.message);
       return;
     }

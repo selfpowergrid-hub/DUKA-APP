@@ -141,6 +141,19 @@ const SALE_FLAGS = [
     sale_items: { product_name: "Mafuta ya Kupikia", quantity: 3, portion_name: "½ litre" } },
 ];
 
+// One of every kind of activity-log line (0020), long names included.
+const ACTIVITY = [
+  ["product_changed", { name: "Unga wa Ngano Exe Home Baking Flour 2kg", changes: { selling_price: [200, 180], buying_price: [150, 160] } }],
+  ["product_added", { name: "Sukari", selling_price: 150, buying_price: 120 }],
+  ["portion_changed", { product: "Mafuta ya Kupikia", portion: "½ litre", old_portion: "½ litre", price: [140, 130] }],
+  ["staff_invited", { email: "a.very.long.email.address.for.a.cashier@example.co.ke", name: "Kamau" }],
+  ["staff_joined", { name: "Kamau Mwangi", email: "kamau@duka.ke", role: "attendant" }],
+  ["staff_removed", { name: "Kamau Mwangi", email: "kamau@duka.ke", role: "attendant" }],
+  ["unsent_discarded", { kind: "sale", summary: "Sale of KES 1,250 (mpesa)", amount: 1250, error: "duplicate key value violates unique constraint \"sales_pkey\"" }],
+].map(([action, detail], i) => ({
+  id: `a${i}`, actor_id: SESSION.user_id, action, entity_id: null, detail, at: flagAt,
+}));
+
 const CASH_COUNTS = [
   {
     id: "00000000-0000-4000-8000-000000000900",
@@ -357,6 +370,7 @@ for (const vp of VIEWPORTS) {
     hasTouch: vp.name !== "desktop",
   });
   await ctx.route("**/rest/v1/sale_flags*", (route) => route.fulfill({ json: SALE_FLAGS }));
+  await ctx.route("**/rest/v1/activity_log*", (route) => route.fulfill({ json: ACTIVITY }));
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -414,6 +428,7 @@ for (const vp of VIEWPORTS) {
     "/reports/suppliers",
     "/settings",
     "/help",
+    "/activity",
   ]) {
     await page.goto(`${BASE}${route}`, { waitUntil: "networkidle" });
     await page.waitForTimeout(700);

@@ -143,7 +143,8 @@ function isActive(pathname: string, href: string) {
   const under = (h: string) => pathname === h || pathname.startsWith(`${h}/`);
   // Suppliers and purchases are reached from the control panel, so it stays
   // lit while the owner is inside them.
-  if (href === "/manage") return under("/manage") || under("/suppliers") || under("/purchases");
+  if (href === "/manage")
+    return under("/manage") || under("/suppliers") || under("/purchases") || under("/activity");
   return under(href);
 }
 

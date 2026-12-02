@@ -216,6 +216,16 @@ with checks as (
      and exists (select 1 from pg_proc p
                    join pg_namespace n on n.oid = p.pronamespace
                   where n.nspname='public' and p.proname='join_invited_shop')
+
+  union all
+  select '0020_activity_log', 'activity log, repeated M-Pesa codes',
+         to_regclass('public.activity_log') is not null
+     and exists (select 1 from information_schema.columns
+                  where table_schema='public' and table_name='sale_flags'
+                    and column_name='related_sale_id')
+     and exists (select 1 from pg_proc p
+                   join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='log_event')
 )
 
 select

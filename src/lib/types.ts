@@ -623,7 +623,13 @@ export type OutboxKind =
   /** Money paid to a supplier against their balance, after the delivery. */
   | "supplier_payment"
   /** A supplier credit note, with any goods that went back, in one. */
-  | "supplier_credit";
+  | "supplier_credit"
+  /**
+   * A line for the owner's activity log: this phone gave up on (or re-queued)
+   * work it could not send. Queued like everything else so a discard made
+   * offline is still recorded. Never money.
+   */
+  | "activity";
 
 /**
  * Outbox kinds that represent money. Discarding one of these means a sale or a

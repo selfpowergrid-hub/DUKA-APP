@@ -1545,7 +1545,22 @@ async function main() {
   await discardOutboxEntry(doomed.seq!);
   expect(
     "discarding takes it out of the queue",
-    (await db.outbox.count()) === beforeDiscard - 1,
+    !(await db.outbox.get(doomed.seq!)),
+  );
+  const logLines = await db.outbox.where("kind").equals("activity").toArray();
+  const logLine = logLines[0]?.payload as
+    | { action: string; entity_id: string; detail: { kind: string; summary: string; amount: number | null } }
+    | undefined;
+  expect(
+    "…and queues one line for the owner's activity log saying what was given up on",
+    logLines.length === 1 &&
+      (await db.outbox.count()) === beforeDiscard &&
+      logLine?.action === "unsent_discarded" &&
+      logLine.entity_id === doomed.entity_id &&
+      logLine.detail.kind === "sale" &&
+      logLine.detail.summary.startsWith("Sale of") &&
+      typeof logLine.detail.amount === "number",
+    JSON.stringify(logLine),
   );
   expect(
     "...but keeps it, because a discarded sale exists on no other device",
@@ -1568,8 +1583,24 @@ async function main() {
   await requeueDiscarded(archivedRow.id);
   expect(
     "re-queueing puts it back where it belongs",
-    (await db.discarded.count()) === 0 && (await db.outbox.count()) === beforeDiscard,
+    (await db.discarded.count()) === 0 &&
+      (await db.outbox.where("kind").equals("sale").filter((e) => e.entity_id === doomed.entity_id).count()) === 1,
   );
+  expect(
+    "…and the log hears about that too",
+    (await db.outbox.where("kind").equals("activity").toArray()).some(
+      (e) => (e.payload as { action: string }).action === "unsent_requeued",
+    ),
+  );
+  const lines = await db.outbox.where("kind").equals("activity").toArray();
+  await discardOutboxEntry(lines[0].seq!);
+  expect(
+    "giving up on a log line does not write a log line about it (that would never end)",
+    (await db.outbox.where("kind").equals("activity").count()) === lines.length - 1,
+  );
+  // Leave the queue and archive as the rest of this test expects them.
+  await db.outbox.where("kind").equals("activity").delete();
+  await db.discarded.where("kind").equals("activity").delete();
 
   // =======================================================================
   // Refunds — reversing a sale without editing it

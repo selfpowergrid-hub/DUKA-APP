@@ -402,7 +402,10 @@ declare
     'recompute_product_quantity',
     -- 0019: puts a user into an invited shop. Callable by a client, it would
     -- let anyone join any shop that had invited them — or anyone else.
-    'join_invited_shop'
+    'join_invited_shop',
+    -- 0020: writes an activity-log line as whoever is signed in. A client
+    -- holding it could forge the log.
+    'write_activity'
   ];
 begin
   for f in

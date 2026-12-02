@@ -92,6 +92,7 @@ export default function ManagePage() {
 
       <Group title="Shop">
         <Tile href="/settings" title="Settings & staff" hint="Cashiers, reminders, backups" />
+        <Tile href="/activity" title="Activity log" hint="Price and staff changes, unsent work given up on" />
         <Tile href="/help" title="Help" hint="How everything works" />
       </Group>
     </div>

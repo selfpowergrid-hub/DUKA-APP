@@ -10,7 +10,8 @@ import { Button, Spinner } from "@/components/ui";
 /**
  * Sales the database noted when they were saved (migration 0018): a line
  * charged below the product's price, a line that is not price × quantity, or
- * a total that is not the sum of its lines.
+ * a total that is not the sum of its lines; or (0020) an M-Pesa code already
+ * used on another sale.
  *
  * Every one of these sales was KEPT — the money moved, and refusing the
  * record would only have hidden it. This is where the owner looks at them.
@@ -23,15 +24,24 @@ import { Button, Spinner } from "@/components/ui";
 type Flag = {
   id: string;
   sale_id: string;
-  kind: "below_list_price" | "line_total_mismatch" | "total_mismatch";
+  kind: "below_list_price" | "line_total_mismatch" | "total_mismatch" | "duplicate_mpesa_code";
   expected: number | null;
   actual: number | null;
   created_at: string;
-  sales: { total: number; created_at: string; user_id: string } | null;
+  sales: { total: number; created_at: string; user_id: string; mpesa_code: string | null } | null;
+  /** The earlier sale that used the same M-Pesa code. */
+  related: { total: number; created_at: string; user_id: string } | null;
   sale_items: { product_name: string; quantity: number; portion_name: string | null } | null;
 };
 
-function describe(f: Flag): string {
+const time = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-KE", {
+    timeZone: "Africa/Nairobi",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+function describe(f: Flag, who: (id?: string) => string): string {
   const item = f.sale_items
     ? `${f.sale_items.product_name}${f.sale_items.portion_name ? ` (${f.sale_items.portion_name})` : ""}`
     : "";
@@ -44,15 +54,12 @@ function describe(f: Flag): string {
       return `${item} × ${qty(Number(f.sale_items?.quantity ?? 0))} came to ${act} — it should be ${exp}.`;
     case "total_mismatch":
       return `The sale total was ${act}, but its items add up to ${exp}.`;
+    case "duplicate_mpesa_code":
+      return f.related
+        ? `M-Pesa code ${f.sales?.mpesa_code ?? ""} was already used on ${who(f.related.user_id)}'s sale of ${money(Number(f.related.total))} on ${formatDay(f.related.created_at.slice(0, 10))} at ${time(f.related.created_at)}. One payment cannot pay for two sales.`
+        : `M-Pesa code ${f.sales?.mpesa_code ?? ""} was already used on another sale.`;
   }
 }
-
-const time = (iso: string) =>
-  new Date(iso).toLocaleTimeString("en-KE", {
-    timeZone: "Africa/Nairobi",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 
 export function SaleFlags() {
   const [flags, setFlags] = useState<Flag[] | null>(null);
@@ -62,15 +69,27 @@ export function SaleFlags() {
 
   const load = useCallback(async () => {
     if (typeof navigator !== "undefined" && !navigator.onLine) return;
-    const { data, error } = await supabase()
-      .from("sale_flags")
-      .select(
-        "id, sale_id, kind, expected, actual, created_at, sales(total, created_at, user_id), sale_items(product_name, quantity, portion_name)",
-      )
-      .is("reviewed_at", null)
-      .order("created_at", { ascending: false })
-      .limit(100);
-    if (!error) setFlags((data as unknown as Flag[]) ?? []);
+    const query = (withRelated: boolean) =>
+      supabase()
+        .from("sale_flags")
+        .select(
+          // Named foreign keys: 0020 gives sale_flags a second link to sales
+          // (the earlier sale with the same M-Pesa code), and an unnamed embed
+          // would then be ambiguous. The first name exists from 0018 on.
+          "id, sale_id, kind, expected, actual, created_at, " +
+            "sales!sale_flags_sale_id_fkey(total, created_at, user_id, mpesa_code), " +
+            "sale_items(product_name, quantity, portion_name)" +
+            (withRelated
+              ? ", related:sales!sale_flags_related_sale_id_fkey(total, created_at, user_id)"
+              : ""),
+        )
+        .is("reviewed_at", null)
+        .order("created_at", { ascending: false })
+        .limit(100);
+    // Without 0020 the second link does not exist yet; ask without it.
+    let res = await query(true);
+    if (res.error) res = await query(false);
+    if (!res.error) setFlags((res.data as unknown as Flag[]) ?? []);
   }, []);
 
   useEffect(() => {
@@ -105,7 +124,8 @@ export function SaleFlags() {
       <p className="mt-1 text-sm text-ink">
         These sales were saved, but something in them does not add up. The till never lets a price
         be typed, so a price below list usually means the price changed while that phone was
-        offline — or the sale did not come from the till at all.
+        offline — or the sale did not come from the till at all. An M-Pesa code used twice means
+        one payment was counted for two sales.
       </p>
       {error && <p className="mt-2 text-sm font-semibold text-danger">{error}</p>}
       <ul className="mt-3 flex flex-col gap-2">
@@ -124,7 +144,7 @@ export function SaleFlags() {
                 </p>
                 <ul className="mt-1 text-sm text-ink">
                   {list.map((f) => (
-                    <li key={f.id}>{describe(f)}</li>
+                    <li key={f.id}>{describe(f, who)}</li>
                   ))}
                 </ul>
               </div>
