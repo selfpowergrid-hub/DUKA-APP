@@ -283,6 +283,12 @@ with checks as (
          exists (select 1 from pg_proc p
                    join pg_namespace n on n.oid = p.pronamespace
                   where n.nspname='public' and p.proname='my_payments')
+
+  union all
+  select '0029_mpesa_payments', 'M-Pesa payments record themselves (Pay button and Paybill notices)',
+         exists (select 1 from pg_proc p
+                   join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='pay_c2b')
 )
 
 select

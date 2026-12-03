@@ -121,17 +121,32 @@ expect(
 
 // Every RPC the app calls must be callable by a signed-in user — a lockdown
 // that breaks the till is not security, it is an outage.
+//
+// The payment server (src/lib/server, src/app/api — 0029) is the exception:
+// it calls with the SERVICE key, and its pay_* functions must be CLOSED to
+// signed-in users. Those are collected apart and checked the other way.
 const called = new Set();
+const serverCalled = new Set();
 const walk = (dir) => {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
     if (e.isDirectory()) walk(p);
     else if (/\.(ts|tsx)$/.test(e.name)) {
-      for (const m of readFileSync(p, "utf8").matchAll(/\.rpc\(\s*"([a-z_]+)"/g)) called.add(m[1]);
+      const server = /[\\/](lib[\\/]server|app[\\/]api)[\\/]/.test(p);
+      for (const m of readFileSync(p, "utf8").matchAll(/\.rpc\(\s*"([a-z0-9_]+)"/g)) {
+        if (server && m[1].startsWith("pay_")) serverCalled.add(m[1]);
+        else called.add(m[1]);
+      }
     }
   }
 };
 walk(join(ROOT, "src"));
+const serverOpen = [...serverCalled].filter((n) => fns.some((f) => f.proname === n && f.authd));
+expect(
+  `the payment server's ${serverCalled.size} functions are closed to signed-in users`,
+  serverCalled.size >= 5 && serverOpen.length === 0,
+  serverOpen.join(", "),
+);
 const notCallable = [...called].filter((n) => !fns.some((f) => f.proname === n && f.authd));
 expect(
   `all ${called.size} RPCs the app calls are open to signed-in users`,
@@ -141,6 +156,7 @@ expect(
 
 const INTERNAL = ["seed_default_units", "recompute_product_quantity", "join_invited_shop", "write_activity",
   "admin_audit", "require_platform_admin",
+  "require_payment_server", "apply_payment", "pay_price", "pay_match",
   "handle_new_user", "handle_user_confirmed", "auto_confirm_user", "check_sale"];
 const leaked = fns.filter((f) => INTERNAL.includes(f.proname) && f.authd);
 expect(

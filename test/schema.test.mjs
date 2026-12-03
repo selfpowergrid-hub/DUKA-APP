@@ -50,6 +50,7 @@ const MIGRATIONS = [
   "0026_admin_delete_account.sql",
   "0027_plans_billing.sql",
   "0028_billing_enforcement.sql",
+  "0029_mpesa_payments.sql",
 ];
 
 const db = new PGlite();

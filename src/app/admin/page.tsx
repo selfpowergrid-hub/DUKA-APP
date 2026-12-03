@@ -14,6 +14,7 @@ import {
 } from "@/lib/admin";
 import { billingState, payCode, standingName, type BillingKind } from "@/lib/billing";
 import { PricingEditor } from "@/components/admin-pricing";
+import { MpesaInbox, MpesaSettings } from "@/components/admin-mpesa";
 import { isMissingMigration } from "@/lib/sync";
 import { formatDay, money, todayInNairobi } from "@/lib/format";
 import { formatKenyaPhone, toKenyaE164, localPart } from "@/lib/phone";
@@ -64,6 +65,7 @@ function AdminScreen() {
       ) : (
         <div className="flex flex-col gap-4">
           <PricingEditor />
+          <MpesaSettings />
           <ProviderSettings />
           <ChangePassword />
         </div>
@@ -176,6 +178,13 @@ function People() {
     }
     return [...map.values()];
   }, [users, stateOf]);
+
+  // Every shop once, by name — for matching an M-Pesa payment to one.
+  const shopOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of users ?? []) if (u.shop_id && u.shop_name && !map.has(u.shop_id)) map.set(u.shop_id, u.shop_name);
+    return [...map].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [users]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -296,6 +305,8 @@ function People() {
           })}
         </div>
       )}
+
+      <MpesaInbox shops={shopOptions} onApplied={load} />
 
       <ActionBar>
         <div className="md:min-w-72 md:flex-1">

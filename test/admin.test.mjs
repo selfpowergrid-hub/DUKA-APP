@@ -123,6 +123,9 @@ const ADMIN_CALLS = {
   admin_save_pricing: "select public.admin_save_pricing(true, 1, 1, 2, null, null, 14, 14)",
   admin_take_payment: `select public.admin_take_payment('${shopB}', 'months', 12, 1, 'cash', null, null, null)`,
   admin_billing_summary: "select public.admin_billing_summary()",
+  admin_mpesa_list: "select public.admin_mpesa_list()",
+  admin_mpesa_apply: `select public.admin_mpesa_apply(gen_random_uuid(), '${shopB}', 'months', 1)`,
+  admin_mpesa_ignore: "select public.admin_mpesa_ignore(gen_random_uuid(), null)",
 };
 for (const [fn, sql] of Object.entries(ADMIN_CALLS)) {
   const ownerTry = await refused(() => as(ownerA, () => q(sql)));
@@ -645,6 +648,122 @@ expect(
   "the pay code is the same in SQL and in the app",
   (await q("select public.shop_pay_code($1) c", [lapseShop])).rows[0].c === "DL" + lapseShop.replace(/-/g, "").slice(0, 6).toUpperCase(),
 );
+
+// =========================================================================
+// 10. M-Pesa payments record themselves (0029)
+// =========================================================================
+// The payment server reaches the database with the SERVICE key: Supabase runs
+// its calls as service_role, with role "service_role" in the token's claims.
+async function asServer(fn) {
+  await q("reset role");
+  await q("update auth._ctx set uid = null");
+  await q(`select set_config('request.jwt.claims', '{"role":"service_role"}', false)`);
+  await q("set role service_role");
+  try {
+    return await fn();
+  } finally {
+    await q("reset role");
+    await q(`select set_config('request.jwt.claims', '', false)`);
+  }
+}
+const server = (sql, params) => asServer(() => q(sql, params)).then((r) => r.rows[0]);
+const payCodeOf = async (shop) => (await q("select public.shop_pay_code($1) c", [shop])).rows[0].c;
+const paymentsOf = async (shop) => Number((await q("select count(*) n from public.subscription_payments where shop_id = $1", [shop])).rows[0].n);
+
+for (const [fn, sql] of [
+  ["pay_stk_start", `select public.pay_stk_start('${lapseOwner}', 'months', 1, '254712345678')`],
+  ["pay_stk_result", "select public.pay_stk_result('x', 0, 'ok', 'QX', 1, null, null)"],
+  ["pay_c2b", `select public.pay_c2b('QFAKE1', 1000, 'DL000000', null, null, null, null)`],
+  ["apply_payment", `select public.apply_payment('${lapseShop}', 'months', 12, 1, 'mpesa', 'FREE', null, null, null)`],
+]) {
+  const tryIt = await refused(() => as(lapseOwner, () => q(sql)));
+  expect(`${fn}: a shop owner cannot call it`, /permission denied/.test(tryIt ?? ""), tryIt);
+}
+const anonNoClaims = await refused(() => q("select public.pay_c2b('QFAKE2', 1000, 'DL000000', null, null, null, null)"));
+expect("…and without the service key's role it refuses even when it can be called", /payment server/.test(anonNoClaims ?? ""), anonNoClaims);
+
+// The Pay button: 6 months, while the shop is paused for not paying.
+expect("(the shop starts paused for not paying)", !(await shopWorks(lapseOwner)));
+const notOwner = await refused(() => server("select public.pay_stk_start($1, 'months', 6, '254712345678') r", [lapseCashier]));
+expect("only the owner can start a payment", /owner/.test(notOwner ?? ""), notOwner);
+const badPhone = await refused(() => server("select public.pay_stk_start($1, 'months', 6, '0712345678') r", [lapseOwner]));
+expect("the phone must be 2547… or 2541…", /\+254/.test(badPhone ?? ""), badPhone);
+const notForSale = await refused(() => server("select public.pay_stk_start($1, 'maintenance', null, '254712345678') r", [lapseOwner]));
+expect("a subscription shop cannot pay maintenance", /not something/.test(notForSale ?? ""), notForSale);
+const start = (await server("select public.pay_stk_start($1, 'months', 6, '254712345678') r", [lapseOwner])).r;
+expect("the database sets the price: 6 months is the price of 5", Number(start.amount) === 5000 && start.pay_code === (await payCodeOf(lapseShop)), JSON.stringify(start));
+const again = await refused(() => server("select public.pay_stk_start($1, 'months', 1, '254712345678') r", [lapseOwner]));
+expect("one request at a time", /just sent/.test(again ?? ""), again);
+await server("select public.pay_stk_sent($1, 'ws_CO_A') r", [start.id]);
+const pend = (await as(lapseOwner, () => q("select public.my_pay_request($1) r", [start.id]))).rows[0].r;
+expect("the owner's phone sees it waiting", pend?.status === "pending", JSON.stringify(pend));
+expect("…nobody else sees it", (await as(ownerB, () => q("select public.my_pay_request($1) r", [start.id]))).rows[0].r === null);
+
+const before6 = await paymentsOf(lapseShop);
+const res = (await server("select public.pay_stk_result('ws_CO_A', 0, 'The service request is processed successfully.', 'qab1cd2ef3', 5000, '254712345678', '{}'::jsonb) r")).r;
+expect("a successful PIN records the payment", res.status === "paid" && (await paymentsOf(lapseShop)) === before6 + 1, JSON.stringify(res));
+expect("…and the shop opens again at once", await shopWorks(lapseOwner));
+const done = (await as(lapseOwner, () => q("select public.my_pay_request($1) r", [start.id]))).rows[0].r;
+expect("…the phone sees it paid, with the receipt and the new date", done.status === "paid" && done.receipt === "QAB1CD2EF3" && done.covers_until === (await addMonthsSql(today, 6)), JSON.stringify(done));
+const dup = (await server("select public.pay_stk_result('ws_CO_A', 0, 'again', 'QAB1CD2EF3', 5000, null, null) r")).r;
+expect("Safaricom saying it twice records it once", dup.duplicate === true && (await paymentsOf(lapseShop)) === before6 + 1, JSON.stringify(dup));
+const recorded = (await q("select method, reference, kind, months from public.subscription_payments where reference = 'QAB1CD2EF3'")).rows[0];
+expect("…as an M-Pesa payment for 6 months, with its receipt", recorded?.method === "mpesa" && recorded.months === 6, JSON.stringify(recorded));
+
+// Cancelled on the phone.
+const s2 = (await server("select public.pay_stk_start($1, 'months', 1, '254712345678') r", [lapseOwner])).r;
+await server("select public.pay_stk_sent($1, 'ws_CO_B')", [s2.id]);
+const cancelled = (await server("select public.pay_stk_result('ws_CO_B', 1032, 'Request cancelled by user', null, null, null, null) r")).r;
+const cancelledSeen = (await as(lapseOwner, () => q("select public.my_pay_request($1) r", [s2.id]))).rows[0].r;
+expect("a cancelled PIN records nothing, and says why", cancelled.status === "failed" && /cancelled/.test(cancelledSeen.result) && (await paymentsOf(lapseShop)) === before6 + 1, JSON.stringify(cancelledSeen));
+const s3 = (await server("select public.pay_stk_start($1, 'months', 3, '254712345678') r", [lapseOwner])).r;
+await server("select public.pay_stk_sent($1, 'ws_CO_C')", [s3.id]);
+const short = (await server("select public.pay_stk_result('ws_CO_C', 0, 'ok', 'QSHORT1', 10, null, null) r")).r;
+expect("paying less than asked is not recorded; it waits for the provider", short.status === "unmatched" && (await paymentsOf(lapseShop)) === before6 + 1, JSON.stringify(short));
+const s4 = (await server("select public.pay_stk_start($1, 'months', 1, '254712345678') r", [lapseOwner])).r;
+await server("select public.pay_stk_not_sent($1, 'Safaricom unreachable')", [s4.id]);
+expect("a request Safaricom never took is marked failed", (await as(lapseOwner, () => q("select public.my_pay_request($1) r", [s4.id]))).rows[0].r.status === "failed");
+const freeOwner = (await q("select id from public.users where shop_id = $1", [freeShop])).rows[0].id;
+const freeStart = await refused(() => server("select public.pay_stk_start($1, 'months', 1, '254712345678') r", [freeOwner]));
+expect("a free shop has nothing to pay", /not something/.test(freeStart ?? ""), freeStart);
+
+// The Paybill notice.
+const code = await payCodeOf(lapseShop);
+const c1 = (await server(`select public.pay_c2b('QPB0000001', 3000, $1, '2547xxxxx678', 'JANE', '20261203101500', '{}'::jsonb) r`, [` ${code.toLowerCase()} `])).r;
+expect("a Paybill payment with the pay code and a list price is recorded by itself", c1.status === "paid" && (await paymentsOf(lapseShop)) === before6 + 2, JSON.stringify(c1));
+const c1row = (await q("select months, paid_on::text d from public.subscription_payments where reference = 'QPB0000001'")).rows[0];
+expect("…the amount says what for (3000 = 3 months), dated when it was paid", c1row?.months === 3 && c1row.d === "2026-12-03", JSON.stringify(c1row));
+const c1dup = (await server(`select public.pay_c2b('QPB0000001', 3000, $1, null, null, null, null) r`, [code])).r;
+expect("…once, however often Safaricom says it", c1dup.duplicate === true && (await paymentsOf(lapseShop)) === before6 + 2);
+const odd = (await server(`select public.pay_c2b('QPB0000002', 2500, $1, null, 'JANE', null, null) r`, [code])).r;
+const nobody = (await server(`select public.pay_c2b('QPB0000003', 1000, 'DUKA ZETU', null, 'OTIENO', null, null) r`)).r;
+expect("an odd amount, or an unknown account number, waits for the provider", odd.status === "unmatched" && nobody.status === "unmatched" && (await paymentsOf(lapseShop)) === before6 + 2);
+const stkAfterC2b = (await server("select public.pay_stk_start($1, 'months', 1, '254712345678') r", [lapseOwner])).r;
+await server("select public.pay_stk_sent($1, 'ws_CO_D')", [stkAfterC2b.id]);
+const both2 = (await server("select public.pay_stk_result('ws_CO_D', 0, 'ok', 'QPB0000001', 1000, null, null) r")).r;
+expect("a receipt already recorded from the Paybill is not recorded again", both2.status === "ignored" && (await paymentsOf(lapseShop)) === before6 + 2, JSON.stringify(both2));
+
+// The provider sorts out what did not match.
+const inbox = (await as(provider, () => q("select public.admin_mpesa_list() l"))).rows[0].l;
+const waiting = inbox.filter((t) => t.status === "unmatched");
+expect("the admin sees what is waiting, with the shop where it is known", waiting.length === 3 && waiting.some((t) => t.receipt === "QPB0000002" && t.shop_name === "Lapse Duka"), JSON.stringify(waiting.map((t) => [t.receipt, t.shop_name])));
+const oddTx = waiting.find((t) => t.receipt === "QPB0000002").id;
+await as(provider, () => q("select public.admin_mpesa_apply($1, $2, 'months', 1)", [oddTx, lapseShop]));
+expect("…can apply one to a shop", (await paymentsOf(lapseShop)) === before6 + 3);
+const twice = await refused(() => as(provider, () => q("select public.admin_mpesa_apply($1, $2, 'months', 1)", [oddTx, lapseShop])));
+expect("…only once", /not waiting/.test(twice ?? ""), twice);
+await as(provider, () => q("select public.admin_mpesa_ignore($1, 'Not for Duka Lite')", [waiting.find((t) => t.receipt === "QPB0000003").id]));
+const stillWaiting = (await as(provider, () => q("select public.admin_mpesa_list() l"))).rows[0].l.filter((t) => t.status === "unmatched");
+expect("…and set one aside", stillWaiting.length === 1 && stillWaiting[0].receipt === "QSHORT1", JSON.stringify(stillWaiting.map((t) => t.receipt)));
+const ownerSorts = await refused(() => as(lapseOwner, () => q("select public.admin_mpesa_list()")));
+expect("…which no shop can", /provider's admins/.test(ownerSorts ?? ""), ownerSorts);
+
+// The Pay button shows once the provider switches it on.
+expect("the Pay button starts off", (await statusOf(lapseOwner)).pay_stk === false);
+await as(provider, () => q("select public.admin_set_setting('pay_stk', 'on')"));
+expect("…and the provider switches it on", (await statusOf(lapseOwner)).pay_stk === true);
+const trailNow = (await q("select action from public.platform_audit")).rows.map((r) => r.action);
+expect("M-Pesa payments are in the provider's trail", trailNow.includes("payment_mpesa"));
 
 console.log(failures ? `\n${failures} ADMIN CHECK(S) FAILED` : "\nALL ADMIN CHECKS PASSED");
 process.exit(failures ? 1 : 0);

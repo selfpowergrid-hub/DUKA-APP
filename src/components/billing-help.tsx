@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { AccountStatus } from "@/lib/admin";
 import {
@@ -14,10 +14,13 @@ import {
   type Term,
 } from "@/lib/billing";
 import { todayInNairobi } from "@/lib/format";
-import { KENYA_PHONE } from "@/lib/phone";
+import { KENYA_PHONE, localPart } from "@/lib/phone";
+import { payRequestStatus, startPayment } from "@/lib/pay";
+import { checkAccount } from "@/lib/sync";
+import { PhoneInput } from "./phone-input";
 import { useSyncStatus } from "@/hooks/use-sync-status";
 import { useSession } from "./session-provider";
-import { buttonLook } from "./ui";
+import { Button, buttonLook, Field, Notice, Spinner } from "./ui";
 
 /**
  * What a paying shop sees of its plan (migration 0028): the reminder strip,
@@ -25,8 +28,10 @@ import { buttonLook } from "./ui";
  *
  * Everything comes from my_account_status(), which the sync engine keeps and
  * which works while the shop is paused — so all of this shows on the paused
- * screen and the sign-in page too. Payment is by M-Pesa to the provider; the
- * provider records it in the admin, and the shop carries on by itself.
+ * screen and the sign-in page too. Payment is by M-Pesa to the provider —
+ * through the Pay button or the Paybill (0029) it records itself; anything
+ * that does not match, the provider
+ * records in the admin. Either way the shop carries on by itself.
  */
 
 export type PayChoice = {
@@ -262,23 +267,123 @@ export function HowToPay({
 export function PayPanel({
   account,
   provider,
+  canPush = false,
 }: {
   account: AccountStatus;
   provider: string;
+  /** Signed in, so the Pay button can be offered (when the provider has it on). */
+  canPush?: boolean;
 }) {
   const choices = payChoices(account);
   const [chosen, setChosen] = useState<string | null>(choices[0]?.key ?? null);
   const pick = choices.find((c) => c.key === chosen) ?? null;
+  const push = canPush && account.pay_stk === true && pick !== null;
   return (
     <div className="flex flex-col gap-4">
       <PayChooser account={account} chosen={chosen} onChoose={setChosen} />
-      <HowToPay
-        account={account}
-        provider={provider}
-        amount={pick?.amount ?? null}
-      />
+      {push && <StkPay key={pick.key} choice={pick} provider={provider} />}
+      {push && <p className="text-sm font-semibold text-muted">Or pay from the M-Pesa menu:</p>}
+      <HowToPay account={account} provider={provider} amount={pick?.amount ?? null} />
     </div>
   );
+}
+
+type StkState =
+  | { step: "idle" }
+  | { step: "sending" }
+  | { step: "waiting"; id: string; since: number }
+  | { step: "paid"; receipt: string | null; until: string | null }
+  | { step: "stuck"; message: string }
+  | { step: "failed"; message: string };
+
+/** How long to watch for Safaricom's answer before saying so. */
+const WAIT_MS = 120_000;
+
+/**
+ * The Pay button (0029): the owner's phone asks for the M-Pesa PIN, and this
+ * watches for the answer. Paid → the plan updates and a paused shop opens.
+ */
+function StkPay({ choice, provider }: { choice: PayChoice; provider: string }) {
+  const { session } = useSession();
+  const [phone, setPhone] = useState(() => localPart(session?.phone));
+  const [state, setState] = useState<StkState>({ step: "idle" });
+
+  useEffect(() => {
+    if (state.step !== "waiting") return;
+    const { id, since } = state;
+    const timer = setInterval(async () => {
+      try {
+        const r = await payRequestStatus(id);
+        if (r?.status === "paid") {
+          setState({ step: "paid", receipt: r.receipt, until: r.covers_until });
+          void checkAccount();
+        } else if (r?.status === "failed") {
+          setState({ step: "failed", message: friendlyFailure(r.result) });
+        } else if (r?.status === "unmatched" || r?.status === "ignored") {
+          setState({
+            step: "stuck",
+            message: `M-Pesa took the money, but it needs checking: ${provider} will sort it out and your plan will update.`,
+          });
+        } else if (Date.now() - since > WAIT_MS) {
+          setState({
+            step: "stuck",
+            message: "No answer from M-Pesa yet. If you entered your PIN, your plan updates here as soon as M-Pesa confirms.",
+          });
+        }
+      } catch {
+        // Offline for a moment: keep watching.
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [state, provider]);
+
+  async function pay() {
+    setState({ step: "sending" });
+    try {
+      const r = await startPayment({ kind: choice.kind, months: choice.months, phone: `+254${phone}` });
+      setState({ step: "waiting", id: r.id, since: Date.now() });
+    } catch (err) {
+      setState({ step: "failed", message: err instanceof Error ? err.message : "Could not start the payment." });
+    }
+  }
+
+  if (state.step === "paid") {
+    return (
+      <Notice tone="cash">
+        Paid — thank you.{state.until ? ` Duka Lite is paid up to ${shortDay(state.until)}.` : ""}
+        {state.receipt ? ` M-Pesa receipt ${state.receipt}.` : ""}
+      </Notice>
+    );
+  }
+
+  const busy = state.step === "sending" || state.step === "waiting";
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border-2 border-mpesa/40 bg-mpesa-soft p-3 sm:p-4">
+      <Field label="M-Pesa number to pay from" hint="Your phone asks for your M-Pesa PIN.">
+        <PhoneInput value={phone} onChange={setPhone} disabled={busy} />
+      </Field>
+      {state.step === "waiting" && (
+        <Notice tone="warn">Check your phone and enter your M-Pesa PIN to pay {kes(choice.amount)}.</Notice>
+      )}
+      {(state.step === "failed" || state.step === "stuck") && (
+        <Notice tone={state.step === "failed" ? "danger" : "warn"}>{state.message}</Notice>
+      )}
+      <Button onClick={pay} disabled={busy || phone.length !== 9} className="sm:self-start">
+        {busy ? <Spinner /> : `Pay ${kes(choice.amount)} with M-Pesa`}
+      </Button>
+    </div>
+  );
+}
+
+/** Safaricom's reasons, said plainly. */
+function friendlyFailure(result: string | null): string {
+  const r = (result ?? "").toLowerCase();
+  if (r.includes("cancel")) return "The payment was cancelled on the phone. Nothing was paid.";
+  if (r.includes("insufficient")) return "Not enough money in M-Pesa. Nothing was paid.";
+  if (r.includes("timeout") || r.includes("expired") || r.includes("unable to lock") || r.includes("no response"))
+    return "The PIN request timed out. Nothing was paid — try again.";
+  if (r.includes("pin") || r.includes("initiator")) return "Wrong M-Pesa PIN. Nothing was paid — try again.";
+  return result ? `Not paid: ${result}` : "Not paid. Try again.";
 }
 
 const DISMISS_KEY = "duka-billing-reminder-hidden";

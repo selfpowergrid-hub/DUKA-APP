@@ -44,7 +44,7 @@ export function PausedScreen({ account }: { account: AccountStatus }) {
           <p className="mt-1 mb-3 text-base text-muted">
             The shop opens again as soon as {provider} records the payment.
           </p>
-          <PayPanel account={account} provider={provider} />
+          <PayPanel account={account} provider={provider} canPush />
         </div>
       )}
 

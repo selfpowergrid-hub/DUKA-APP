@@ -294,7 +294,7 @@ const SHOP_ACCOUNT = {
   is_admin: false, provider_name: "LogiQ Systems Kenya", support_phone: "+254712345678", support_email: "accounts.and.support@example.co.ke",
   lapsed: false, today: dayOffset(0), grace_days: 14, pause_on: dayOffset(-12),
   prices: { price_monthly: 125000, free_months_6: 1, free_months_12: 2, price_outright: 2500000, maintenance_yearly: 300000 },
-  pay_code: "DL000000", pay_paybill: "24724700", pay_till: "98765432",
+  pay_code: "DL000000", pay_paybill: "24724700", pay_till: "98765432", pay_stk: true,
   pay_note: "Bank: Equity Bank, Kenyatta Avenue branch\nAccount 0123456789012, LogiQ Systems Kenya Limited",
 };
 // …and the same shop once the grace period is over: paused for not paying.
@@ -307,6 +307,17 @@ const MY_PAYMENTS = [
   { id: "mp2", paid_on: dayOffset(220), amount: 125000, method: "mpesa", reference: null, kind: "months", months: 1, free_months: 0, covers_until: dayOffset(190) },
 ];
 let currentAccount = SHOP_ACCOUNT;
+// M-Pesa (0029): two payments that did not match, with long names and refs.
+const MPESA_LIST = [
+  { id: "tx1", source: "c2b", shop_id: null, shop_name: null, kind: null, months: null, amount: 2750, phone: "2547 ***** 126",
+    receipt: "SLK3H7QX2B", bill_ref: "DUKA YA MAMA NJERI KISUMU", payer_name: "WANJIKU MWANGI KARIUKI", status: "unmatched",
+    result: "no shop has this account number", created_at: flagAt },
+  { id: "tx2", source: "stk", shop_id: ADMIN_SHOP, shop_name: "Duka ya Mama Njeri", kind: "months", months: 6, amount: 625000,
+    phone: "254712345678", receipt: "SLK3H7QX2C", bill_ref: null, payer_name: null, status: "unmatched",
+    result: "paid less than was asked", created_at: flagAt },
+  { id: "tx3", source: "c2b", shop_id: ADMIN_SHOP, shop_name: "Duka ya Mama Njeri", kind: "months", months: 1, amount: 125000,
+    phone: null, receipt: "SLK3H7QX2D", bill_ref: "DL000000", payer_name: "NJERI", status: "paid", result: "recorded", created_at: flagAt },
+];
 async function setAccount(page, account) {
   return page.evaluate(async (value) => {
     const db = await new Promise((res, rej) => {
@@ -469,6 +480,13 @@ for (const vp of VIEWPORTS) {
   await ctx.route("**/rest/v1/rpc/admin_get_pricing*", (route) => route.fulfill({ json: ADMIN_PRICING }));
   await ctx.route("**/rest/v1/rpc/my_account_status*", (route) => route.fulfill({ json: currentAccount }));
   await ctx.route("**/rest/v1/rpc/my_payments*", (route) => route.fulfill({ json: MY_PAYMENTS }));
+  await ctx.route("**/rest/v1/rpc/admin_mpesa_list*", (route) => route.fulfill({ json: MPESA_LIST }));
+  await ctx.route("**/api/pay/status*", (route) =>
+    route.fulfill({
+      json: { ready: true, env: "sandbox", type: "paybill", shortcode: "174379", partyB: "174379",
+        confirmUrl: "https://www.logiqshop.co.ke/api/pay/confirm/…" },
+    }),
+  );
   await ctx.route("**/rest/v1/rpc/admin_get_settings*", (route) =>
     route.fulfill({ json: { provider_name: "LogiQ", support_phone: "+254712345678", support_email: "support@example.com" } }),
   );

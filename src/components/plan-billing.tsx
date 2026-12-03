@@ -83,7 +83,7 @@ export function PlanAndBilling() {
                 : "Choose how long to pay for. Longer is cheaper a month."
             }
           >
-            <PayPanel account={account} provider={provider} />
+            <PayPanel account={account} provider={provider} canPush />
           </Card>
         )}
       <Card title="Your payments">

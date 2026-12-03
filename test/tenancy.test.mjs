@@ -43,6 +43,8 @@ const DENY_ALL = {
   pending_invites:
     "written by create_attendant() and read by the signup trigger, both SECURITY DEFINER",
   platform_audit: "the provider's admin trail (0023) — written and read only by admin_* functions",
+  mpesa_transactions:
+    "M-Pesa messages (0029) — no grants at all; written by the payment server's pay_* functions, read through my_pay_request() and admin_*",
 };
 
 const EXEMPT = {
@@ -251,7 +253,7 @@ const scoped = tables
   // plans is the one table every shop is MEANT to share: the price list.
   // billing_settings is the provider's, and no shop may even read it: it is
   // proven refused below rather than counted.
-  .filter((t) => !["shops", "pending_invites", "plans", "billing_settings"].includes(t));
+  .filter((t) => !["shops", "pending_invites", "plans", "billing_settings", "mpesa_transactions"].includes(t));
 
 for (const table of scoped) {
   const seenByA = Number(
@@ -284,6 +286,16 @@ if (tables.some((t) => t.table === "billing_settings")) {
     priceListRead = e.message;
   }
   expect("billing_settings: no shop can read the provider's price list", /permission denied/.test(priceListRead ?? ""), priceListRead ?? "read it");
+}
+
+if (tables.some((t) => t.table === "mpesa_transactions")) {
+  let mpesaRead = null;
+  try {
+    await as(a.id, () => q("select * from public.mpesa_transactions"));
+  } catch (e) {
+    mpesaRead = e.message;
+  }
+  expect("mpesa_transactions: no shop can read M-Pesa messages directly", /permission denied/.test(mpesaRead ?? ""), mpesaRead ?? "read it");
 }
 
 // A cross-shop WRITE must be refused, not merely invisible.

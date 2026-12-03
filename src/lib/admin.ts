@@ -43,6 +43,8 @@ export type AccountStatus = {
   pay_paybill?: string | null;
   pay_till?: string | null;
   pay_note?: string | null;
+  /** From 0029: the provider has switched the M-Pesa Pay button on. */
+  pay_stk?: boolean;
 };
 
 /** What a paying shop is shown of the price list (0028). */
@@ -352,7 +354,14 @@ export const deleteShop = (shopId: string, typedName: string) =>
 export const deletePerson = (userId: string, typedEmail: string) =>
   call<void>("admin_delete_person", { p_user: userId, p_confirm_email: typedEmail });
 
-export type SettingKey = "provider_name" | "support_phone" | "support_email" | "pay_paybill" | "pay_till" | "pay_note";
+export type SettingKey =
+  | "provider_name"
+  | "support_phone"
+  | "support_email"
+  | "pay_paybill"
+  | "pay_till"
+  | "pay_note"
+  | "pay_stk";
 export const setSetting = (key: SettingKey, value: string) =>
   call<void>("admin_set_setting", { p_key: key, p_value: value });
 
@@ -368,3 +377,47 @@ export function makeTemporaryPassword(): string {
 export function isShopPaused(message: string | null | undefined): boolean {
   return /account is paused/i.test(message ?? "");
 }
+
+// ---------------------------------------------------------------------------
+// M-Pesa (0029)
+// ---------------------------------------------------------------------------
+
+/** One M-Pesa message the payment server was told about. */
+export type MpesaTx = {
+  id: string;
+  source: "stk" | "c2b";
+  shop_id: string | null;
+  shop_name: string | null;
+  kind: "months" | "outright" | "maintenance" | null;
+  months: number | null;
+  amount: number;
+  phone: string | null;
+  receipt: string | null;
+  bill_ref: string | null;
+  payer_name: string | null;
+  status: "pending" | "paid" | "failed" | "unmatched" | "ignored";
+  result: string | null;
+  created_at: string;
+};
+export const mpesaList = () => call<MpesaTx[]>("admin_mpesa_list");
+export const mpesaApply = (txId: string, shopId: string, kind: PayKind, months: Term | null) =>
+  call<{ covers_until: string }>("admin_mpesa_apply", { p_tx: txId, p_shop: shopId, p_kind: kind, p_months: months });
+export const mpesaIgnore = (txId: string, note: string | null) =>
+  call<void>("admin_mpesa_ignore", { p_tx: txId, p_note: note });
+
+/** The payment server's own state (app/api/pay/status) — names, never secrets. */
+export type PayServerStatus =
+  | { ready: false; env: "sandbox" | "production"; missing: string[] }
+  | { ready: true; env: "sandbox" | "production"; type: "paybill" | "till"; shortcode: string; partyB: string; confirmUrl: string };
+
+async function payServer<T>(path: string, method: "GET" | "POST"): Promise<T> {
+  const { data } = await adminSupabase().auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error("Sign in again.");
+  const res = await fetch(path, { method, headers: { Authorization: `Bearer ${token}` } });
+  const body = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+  if (!res.ok || !body) throw new Error(body?.error || `The payment server answered ${res.status}`);
+  return body;
+}
+export const payServerStatus = () => payServer<PayServerStatus>("/api/pay/status", "GET");
+export const registerPaybill = () => payServer<{ ok: true; response: string }>("/api/pay/register", "POST");
