@@ -117,6 +117,8 @@ const ADMIN_CALLS = {
   admin_person_detail: `select public.admin_person_detail('${ownerB}')`,
   admin_get_settings: "select public.admin_get_settings()",
   admin_set_setting: "select public.admin_set_setting('support_phone', '+254700000000')",
+  admin_delete_shop: `select public.admin_delete_shop('${shopB}', 'Duka B')`,
+  admin_delete_person: `select public.admin_delete_person('${noShop}', 'wanjiku@a.ke')`,
 };
 for (const [fn, sql] of Object.entries(ADMIN_CALLS)) {
   const ownerTry = await refused(() => as(ownerA, () => q(sql)));
@@ -344,6 +346,109 @@ expect("the trail cannot be deleted, even by the database administrator", /canno
 expect(
   "…and no shop can read it",
   (await as(ownerA, () => q("select count(*)::int n from public.platform_audit"))).rows[0].n === 0,
+);
+
+// =========================================================================
+// 7. Deleting for good (0026)
+// =========================================================================
+// A client with something in as many tables as possible — the shape a real
+// shop has after months of use — plus a cashier, a payment and a pending
+// invitation. Then delete it and look everywhere.
+const ownerD = await signUp("owner@d.ke", { shop_name: "Duka D", full_name: "Dorcas", phone: "+254733333333" });
+const shopD = await shopOf(ownerD);
+await as(ownerD, () => q("select public.create_attendant('cashier@d.ke', 'Daudi')"));
+const cashierD = await signUp("cashier@d.ke", {});
+await q("update auth.users set email_confirmed_at = now() where id = $1", [cashierD]);
+await as(ownerD, () => q("select public.create_attendant('later@d.ke', 'Later')"));
+const seedSql = [
+  [`insert into public.categories (id, shop_id, name, created_at, updated_at) values (gen_random_uuid(), $1, 'Food', now(), now())`, [shopD]],
+  [`insert into public.products (id, shop_id, name, unit, buying_price, selling_price) values ('00000000-0000-4000-8000-0000000000d1', $1, 'Sukari', 'pc', 100, 150)`, [shopD]],
+  [`insert into public.customers (id, shop_id, name, created_at, updated_at) values ('00000000-0000-4000-8000-0000000000d2', $1, 'Mama Dee', now(), now())`, [shopD]],
+  [`insert into public.sales (id, shop_id, user_id, total, payment_method, amount_tendered, business_date, created_at) values ('00000000-0000-4000-8000-0000000000d3', $1, $2, 150, 'cash', 150, current_date, now())`, [shopD, cashierD]],
+  [`insert into public.sale_items (id, sale_id, shop_id, product_id, product_name, quantity, unit_price, line_total) values (gen_random_uuid(), '00000000-0000-4000-8000-0000000000d3', $1, '00000000-0000-4000-8000-0000000000d1', 'Sukari', 1, 150, 150)`, [shopD]],
+  [`insert into public.stock_movements (id, shop_id, product_id, user_id, delta, reason, sale_id, created_at) values (gen_random_uuid(), $1, '00000000-0000-4000-8000-0000000000d1', $2, -1, 'sale', '00000000-0000-4000-8000-0000000000d3', now())`, [shopD, cashierD]],
+  [`insert into public.expenses (id, shop_id, user_id, category, amount, paid_from, business_date, created_at, updated_at) values (gen_random_uuid(), $1, $2, 'rent', 500, 'other', current_date, now(), now())`, [shopD, ownerD]],
+  [`insert into public.dispensing_records (id, shop_id, sale_id, user_id, patient_name, prescriber, business_date, created_at) values (gen_random_uuid(), $1, '00000000-0000-4000-8000-0000000000d3', $2, 'Patient D', 'Dr X', current_date, now())`, [shopD, cashierD]],
+  [`insert into public.product_batches (id, shop_id, product_id, batch_no, expiry_date, created_at, updated_at) values (gen_random_uuid(), $1, '00000000-0000-4000-8000-0000000000d1', 'D-1', current_date + 100, now(), now())`, [shopD]],
+];
+for (const [sql, params] of seedSql) {
+  const err = await refused(() => q(sql, params));
+  if (err) console.log(`      (seed skipped: ${sql.slice(12, 40)}… — ${err})`);
+}
+await as(provider, () => q(`select public.admin_record_payment($1, 500, 'mpesa', 'QWE123', current_date, null, null)`, [shopD]));
+
+const tablesWithShop = (
+  await q(`select c.table_name t from information_schema.columns c
+             join information_schema.tables tb on tb.table_schema = c.table_schema and tb.table_name = c.table_name
+            where c.table_schema = 'public' and c.column_name = 'shop_id' and tb.table_type = 'BASE TABLE'
+              and c.table_name <> 'platform_audit' order by 1`)
+).rows.map((r) => r.t);
+const rowsOf = async (shop) => {
+  const out = {};
+  for (const t of tablesWithShop) {
+    const n = (await q(`select count(*)::int n from public.${t} where shop_id = $1`, [shop])).rows[0].n;
+    if (n) out[t] = n;
+  }
+  return out;
+};
+const before = await rowsOf(shopD);
+expect(
+  "a well-used client has data in many tables before deleting",
+  Object.keys(before).length >= 12,
+  Object.entries(before).map(([t, n]) => `${t}:${n}`).join(", "),
+);
+const otherShopsBefore = JSON.stringify([await rowsOf(shopA), await rowsOf(shopB)]);
+
+const wrongName = await refused(() => as(provider, () => q(`select public.admin_delete_shop($1, 'duka d')`, [shopD])));
+expect("deleting needs the shop's name typed exactly", /exactly/.test(wrongName ?? ""), wrongName);
+expect("…and a wrong name deletes nothing", JSON.stringify(await rowsOf(shopD)) === JSON.stringify(before));
+
+const summary = (await as(provider, () => q(`select public.admin_delete_shop($1, ' Duka D ') s`, [shopD]))).rows[0].s;
+expect(
+  "the provider deletes the whole client, and is told what was in it",
+  summary.shop_name === "Duka D" && summary.people === 2 && summary.payments === 1 && Number(summary.paid_total) === 500,
+  JSON.stringify(summary),
+);
+const after = await rowsOf(shopD);
+expect("…nothing of it is left in any table", Object.keys(after).length === 0, JSON.stringify(after));
+expect("…the shop itself is gone", (await q("select count(*)::int n from public.shops where id = $1", [shopD])).rows[0].n === 0);
+expect(
+  "…and so are its logins, owner and cashier",
+  (await q("select count(*)::int n from auth.users where id = any($1)", [[ownerD, cashierD]])).rows[0].n === 0,
+);
+expect("…other shops are untouched", JSON.stringify([await rowsOf(shopA), await rowsOf(shopB)]) === otherShopsBefore);
+const delAudit = (await q("select detail from public.platform_audit where action = 'shop_deleted' and shop_id = $1", [shopD])).rows;
+expect(
+  "…the admin's trail keeps one line: counts and the payment total, no emails",
+  delAudit.length === 1 && !JSON.stringify(delAudit[0].detail).includes("@"),
+  JSON.stringify(delAudit[0]?.detail),
+);
+expect(
+  "…and the database's safety checks are back on afterwards",
+  /cannot be changed/.test((await refused(() => q("delete from public.platform_audit"))) ?? "") &&
+    (await q("show session_replication_role")).rows[0].session_replication_role === "origin",
+);
+expect(
+  "the same email can sign up again as a brand-new shop",
+  !!(await shopOf(await signUp("owner@d.ke", { shop_name: "Duka D again" }))),
+);
+
+// One stray login, in no shop.
+const wrongEmail = await refused(() => as(provider, () => q(`select public.admin_delete_person($1, 'someone@else.ke')`, [noShop])));
+expect("deleting a login needs its email typed", /exactly/.test(wrongEmail ?? ""), wrongEmail);
+const inShop = await refused(() => as(provider, () => q(`select public.admin_delete_person($1, 'kamau@a.ke')`, [cashierA])));
+expect("someone in a shop cannot be deleted on their own — their sales keep their name", /in a shop/.test(inShop ?? ""), inShop);
+const self = await refused(() => as(provider, () => q(`select public.admin_delete_person($1, 'me@provider.ke')`, [provider])));
+expect("the admin cannot delete their own account", /own admin account/.test(self ?? ""), self);
+await as(provider, () => q(`select public.admin_delete_person($1, 'WANJIKU@a.ke')`, [noShop]));
+expect("a login in no shop is deleted", (await q("select count(*)::int n from auth.users where id = $1", [noShop])).rows[0].n === 0);
+expect(
+  "…while the shop's invitation to that email stays the shop owner's",
+  (await q("select count(*)::int n from public.pending_invites where email = 'wanjiku@a.ke'")).rows[0].n === 1,
+);
+expect(
+  "…and it is in the trail",
+  (await q("select count(*)::int n from public.platform_audit where action = 'person_deleted' and user_id = $1", [noShop])).rows[0].n === 1,
 );
 
 console.log(failures ? `\n${failures} ADMIN CHECK(S) FAILED` : "\nALL ADMIN CHECKS PASSED");

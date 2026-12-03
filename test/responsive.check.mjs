@@ -552,6 +552,22 @@ for (const vp of VIEWPORTS) {
     }
 
     const slug = route.replace(/[\/?=]/g, "_") || "_root";
+
+    // Open the delete-for-good box (0026), with the name or email half typed:
+    // it only exists after a tap, sits at the very bottom, and carries the
+    // longest strings on the page.
+    if (route.startsWith("/admin/client")) {
+      const del = page.getByRole("button", { name: /^Delete this (client|account)…$/ });
+      if (await del.count()) {
+        await del.first().click();
+        await page.waitForTimeout(300);
+        await page.getByLabel(/to confirm/).fill("Duka");
+        const box = page.locator("section", { has: page.getByRole("button", { name: "Delete for good" }) });
+        await box.scrollIntoViewIfNeeded();
+        await box.screenshot({ path: `${OUT}/${vp.name}${slug}_delete.png` });
+      }
+    }
+
     await page.screenshot({ path: `${OUT}/${vp.name}${slug}.png`, fullPage: false });
 
     // Does the page reserve enough room below its content for the fixed bars?

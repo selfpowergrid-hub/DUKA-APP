@@ -4,6 +4,8 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  deletePerson,
+  deleteShop,
   getSettings,
   listPlans,
   personDetail,
@@ -54,6 +56,7 @@ function PersonScreen({ userId }: { userId: string }) {
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [gone, setGone] = useState<string | null>(null);
 
   useEffect(() => {
     const t = setTimeout(async () => {
@@ -92,6 +95,7 @@ function PersonScreen({ userId }: { userId: string }) {
       ]
     : [];
 
+  if (gone) return <Deleted message={gone} />;
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 lg:p-6">
       <Link href="/admin" className="inline-flex min-h-11 items-center text-sm text-muted hover:text-ink">
@@ -148,6 +152,27 @@ function PersonScreen({ userId }: { userId: string }) {
               {msg && <Notice tone="cash">{msg}</Notice>}
             </div>
           </Card>
+          {p.email && (
+            <DeleteCard
+              title="Delete this account"
+              what={
+                <p>
+                  Removes the login <strong className="text-ink">{p.email}</strong> for good. It is in no shop, so
+                  nothing else goes with it. The email can be used to sign up again.
+                  {p.invited_by ? ` ${p.invited_by}'s invitation to this email stays theirs.` : ""}
+                </p>
+              }
+              confirmLabel={`Type the email — ${p.email} — to confirm`}
+              expected={p.email}
+              ignoreCase
+              onDelete={async (typed) => {
+                await deletePerson(p.user_id, typed);
+                const msg = `The account ${p.email} has been deleted.`;
+                setGone(msg);
+                return msg;
+              }}
+            />
+          )}
         </>
       )}
     </div>
@@ -161,6 +186,7 @@ function ClientScreen() {
   const [d, setD] = useState<ShopDetail | null>(null);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [gone, setGone] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -177,6 +203,7 @@ function ClientScreen() {
     return () => clearTimeout(t);
   }, [load]);
 
+  if (gone) return <Deleted message={gone} />;
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 lg:p-6">
       <Link href="/admin" className="inline-flex min-h-11 items-center text-sm text-muted hover:text-ink">
@@ -213,8 +240,135 @@ function ClientScreen() {
               <History d={d} />
             </div>
           </div>
+
+          <DeleteCard
+            title="Delete this client"
+            what={
+              <>
+                <p>
+                  Removes <strong className="text-ink">{d.shop.name}</strong> completely and cannot be undone:
+                  its {d.people.length} {d.people.length === 1 ? "login" : "logins"}, {d.usage.products} products,{" "}
+                  {d.usage.customers} customers, {d.usage.sales_all} sales, debts, stock, suppliers, expenses,
+                  photos, its plan and {d.payments.length} recorded{" "}
+                  {d.payments.length === 1 ? "payment" : "payments"}.
+                </p>
+                <p className="mt-1">
+                  Your trail keeps one line: that it was deleted, by you, and how much was in it. Their emails
+                  can be used to sign up again as a new shop. If they only haven&apos;t paid, pause instead.
+                </p>
+              </>
+            }
+            confirmLabel={`Type the shop's name — ${d.shop.name} — to confirm`}
+            expected={d.shop.name}
+            onDelete={async (typed) => {
+              const r = await deleteShop(d.shop.id, typed);
+              const msg = `${r.shop_name} and everything in it has been deleted (${r.people} ${r.people === 1 ? "login" : "logins"}, ${r.sales} sales).`;
+              setGone(msg);
+              return msg;
+            }}
+          />
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * Delete for good (0026). Hidden behind a first click, then the exact name or
+ * email must be typed — the database checks that too, so a slip here cannot
+ * delete the wrong thing. On success the page says so and offers the way back.
+ */
+function DeleteCard({
+  title,
+  what,
+  confirmLabel,
+  expected,
+  ignoreCase,
+  onDelete,
+}: {
+  title: string;
+  what: React.ReactNode;
+  confirmLabel: string;
+  expected: string;
+  ignoreCase?: boolean;
+  /** Deletes, and returns the sentence the page then shows instead of itself. */
+  onDelete: (typed: string) => Promise<string>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const norm = (s: string) => (ignoreCase ? s.trim().toLowerCase() : s.trim());
+  const matches = norm(typed) === norm(expected) && typed.trim() !== "";
+
+  async function go() {
+    setBusy(true);
+    setError(null);
+    try {
+      await onDelete(typed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete it");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="rounded-2xl border-2 border-danger/30 bg-surface p-4 shadow-sm sm:p-5">
+      <h2 className="text-lg font-bold text-danger">{title}</h2>
+      <div className="mt-1 text-sm text-muted">{what}</div>
+      {!open ? (
+        <Button variant="neutral" className="mt-3 text-danger sm:w-56" onClick={() => setOpen(true)}>
+          {title}…
+        </Button>
+      ) : (
+        <div className="mt-3 flex flex-col gap-3">
+          <Field label={confirmLabel}>
+            <Input
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              placeholder={expected}
+              autoComplete="off"
+              autoFocus
+            />
+          </Field>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button variant="danger" disabled={busy || !matches} onClick={go} className="sm:w-56">
+              {busy ? <Spinner /> : "Delete for good"}
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setOpen(false);
+                setTyped("");
+                setError(null);
+              }}
+              className="sm:w-32"
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+      {error && (
+        <div className="mt-3">
+          <Notice>{error}</Notice>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** What a client or person page becomes once it has been deleted. */
+function Deleted({ message }: { message: string }) {
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 lg:p-6">
+      <section className="rounded-2xl border border-line bg-surface p-5 shadow-sm sm:p-6" role="status">
+        <h1 className="text-2xl font-bold">Deleted</h1>
+        <p className="mt-2 text-base text-ink">{message}</p>
+        <Link href="/admin" className="mt-4 inline-flex min-h-12 items-center font-semibold underline">
+          ← Back to all clients
+        </Link>
+      </section>
     </div>
   );
 }

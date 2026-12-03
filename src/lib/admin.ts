@@ -240,6 +240,23 @@ export const setUserActive = (userId: string, active: boolean) =>
 export const setPassword = (userId: string, password: string) =>
   call<void>("admin_set_password", { p_user: userId, p_password: password });
 
+/** What a deleted client had in it — kept in the admin's trail (0026). */
+export type DeletedShop = {
+  shop_name: string;
+  people: number;
+  products: number;
+  customers: number;
+  sales: number;
+  payments: number;
+  paid_total: number;
+};
+/** A whole client, for good. The database checks the typed name too. */
+export const deleteShop = (shopId: string, typedName: string) =>
+  call<DeletedShop>("admin_delete_shop", { p_shop: shopId, p_confirm_name: typedName });
+/** One login that is in no shop. The database checks the typed email too. */
+export const deletePerson = (userId: string, typedEmail: string) =>
+  call<void>("admin_delete_person", { p_user: userId, p_confirm_email: typedEmail });
+
 export const setSetting = (key: "provider_name" | "support_phone" | "support_email", value: string) =>
   call<void>("admin_set_setting", { p_key: key, p_value: value });
 

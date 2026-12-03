@@ -265,6 +265,12 @@ with checks as (
                    join pg_namespace n on n.oid = p.pronamespace
                   where n.nspname='public' and p.proname='my_account_status'
                     and p.prosrc like '%shop_name%')
+
+  union all
+  select '0026_admin_delete_account', 'the provider can delete a client or a stray account for good',
+         exists (select 1 from pg_proc p
+                   join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='admin_delete_shop')
 )
 
 select
