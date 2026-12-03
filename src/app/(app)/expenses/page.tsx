@@ -97,7 +97,7 @@ export default function ExpensesPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 p-4 lg:p-6">
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-3 p-4 lg:p-6">
       <div>
         <h1 className="text-2xl font-bold lg:text-3xl">Expenses</h1>
         <p className="mt-1 text-sm text-muted">

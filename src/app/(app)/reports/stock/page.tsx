@@ -47,7 +47,7 @@ function StockLedger() {
   const matches = lines.filter((l) => !q || l.name.toLowerCase().includes(q));
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4 lg:p-6">
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 p-4 lg:p-6">
 
       <ReportHeader title="Stock ledger" period={periodDescription(period)} />
       <ReportTabs current="stock" q={periodQuery(period)} />

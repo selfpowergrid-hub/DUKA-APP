@@ -46,6 +46,7 @@ export function ReportTabs({ current, q }: { current: ReportKey; q?: string }) {
   return (
     <SectionTabs
       label="Reports"
+      className=""
       tabs={tabs.map((t) => ({ ...t, active: t.key === current }))}
     />
   );

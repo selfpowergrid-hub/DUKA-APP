@@ -54,7 +54,7 @@ export default function SupplierBalancesReport() {
   const totals = BUCKETS.map((bk) => rows.reduce((t, r) => t + r.aged[bk.key], 0));
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 lg:p-6">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 p-4 lg:p-6">
 
       <ReportHeader title="Supplier balances" period={`As at ${formatDay(todayInNairobi())}`} />
       <ReportTabs current="suppliers" />

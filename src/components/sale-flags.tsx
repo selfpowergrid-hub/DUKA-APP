@@ -117,7 +117,7 @@ export function SaleFlags() {
   const who = (id?: string) => staff?.find((s) => s.id === id)?.full_name ?? "A cashier";
 
   return (
-    <section className="no-print mb-6 rounded-2xl border border-warn/40 bg-warn-soft p-4 shadow-sm sm:p-5">
+    <section className="no-print rounded-2xl border border-warn/40 bg-warn-soft p-4 shadow-sm sm:p-5">
       <h2 className="text-lg font-bold text-ink">
         Sales to check ({bySale.size})
       </h2>

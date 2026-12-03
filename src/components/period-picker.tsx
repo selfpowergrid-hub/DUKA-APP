@@ -80,7 +80,7 @@ export function PeriodPicker({
   }
 
   return (
-    <div className="no-print mb-4 flex flex-col gap-3">
+    <div className="no-print flex flex-col gap-3">
       {/* One clean bar, like the report tabs above it: a single row that
           scrolls sideways on a phone rather than wrapping into a block. */}
       <SegmentBar
@@ -180,7 +180,7 @@ export function HistoryNotice({ status, from }: { status: HistoryStatus; from: s
           ? "Older records need you to sign in again (see the top of the screen). Until then the figures below are NOT the full picture."
           : "Could not fetch the older records. The figures below may be incomplete — try again in a moment.";
   return (
-    <div className="no-print mb-4">
+    <div className="no-print">
       <Notice tone="warn">{text}</Notice>
     </div>
   );

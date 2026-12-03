@@ -182,7 +182,7 @@ export default function ClosingPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl p-4 lg:p-6">
-      <ReportHeader title="Closing" period={formatDay(date)} />
+      <ReportHeader title="Closing" period={formatDay(date)} className="mb-3" />
 
       <div className="no-print mb-4 flex flex-wrap items-baseline justify-end gap-3">
         <div className="flex items-center gap-3">

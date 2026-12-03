@@ -119,7 +119,7 @@ function ReportsScreen() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl p-4 lg:p-6">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-3 p-4 lg:p-6">
       <ReportHeader
         title="Reports"
         period={periodDescription(report.period)}

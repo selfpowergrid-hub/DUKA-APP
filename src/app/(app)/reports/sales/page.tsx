@@ -108,7 +108,7 @@ function SalesReportScreen() {
 
   const multiDay = period.dates.length > 1;
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 lg:p-6">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 p-4 lg:p-6">
       <ReportHeader
         title="Sales"
         period={periodDescription(period)}

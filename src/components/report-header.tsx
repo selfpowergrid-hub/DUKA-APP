@@ -23,8 +23,9 @@ import { formatDay, todayInNairobi } from "@/lib/format";
  *   - WHEN and BY WHOM it was printed, so a stale copy can be recognised as
  *     stale rather than argued with.
  *
- * On screen it is quiet: the shop name is small, since the rail already shows
- * it. In print it becomes the head of the page. What you see is what you get
+ * On screen it is ONE line — "Sales  November 2026 · 1–30 Nov · M-Pesa only"
+ * — so the report starts high on the page; the shop name is left to the menu,
+ * which already shows it. In print it becomes the head of the page. What you see is what you get
  * either way — the same element, restyled, never a separate print-only block
  * that can drift out of step with the screen.
  */
@@ -32,8 +33,11 @@ export function ReportHeader({
   title,
   period,
   note,
+  className = "",
 }: {
   title: string;
+  /** Spacing below, for a page that does not space its rows itself (Closing). */
+  className?: string;
   /** The days covered — "Last 7 days · 6 to 12 Aug 2026", or a single date. */
   period?: string;
   /** Anything else worth stating on the page itself. */
@@ -42,15 +46,21 @@ export function ReportHeader({
   const { session } = useSession();
 
   return (
-    <header className="mb-4 border-b border-line pb-3 print:mb-6 print:border-b-2 print:border-black print:pb-4">
-      <p className="text-sm font-semibold tracking-wide text-muted uppercase print:text-lg print:tracking-normal print:text-black">
-        {session?.shop_name ?? "Duka"}
-      </p>
+    <header
+      className={`flex flex-wrap items-baseline gap-x-3 border-b border-line pb-2 print:mb-6 print:block print:border-b-2 print:border-black print:pb-4 ${className}`}
+    >
+      {/* Paper only: on screen the menu already carries the shop's name. */}
+      <p className="hidden text-lg font-semibold text-black print:block">{session?.shop_name ?? "Duka"}</p>
 
       <h1 className="text-2xl font-bold lg:text-3xl print:text-2xl">{title}</h1>
 
-      {period && <p className="text-sm text-muted print:text-black">{period}</p>}
-      {note && <p className="mt-1 text-sm text-muted print:text-black">{note}</p>}
+      {(period || note) && (
+        <p className="text-sm text-muted print:text-black">
+          {period}
+          {period && note && <span aria-hidden> · </span>}
+          {note && <span className="font-semibold text-ink print:font-normal print:text-black">{note}</span>}
+        </p>
+      )}
 
       {/* Print only. On screen it would be noise that changes every second;
           on paper it is the difference between a current report and one

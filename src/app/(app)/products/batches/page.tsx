@@ -35,7 +35,7 @@ export default function BatchLookupPage() {
   const trace = useLiveQuery(async () => (picked ? batchTrace(picked) : null), [picked]);
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 lg:p-6">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-4 lg:p-6">
       <ReportHeader
         title="Batch lookup"
         period={trace ? `${trace.productName} · batch ${trace.batch.batch_no}` : undefined}

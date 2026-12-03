@@ -38,7 +38,7 @@ function PurchasesReportScreen() {
   if (!report) return <div className="p-4 text-muted">Loading…</div>;
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 lg:p-6">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 p-4 lg:p-6">
 
       <ReportHeader title="Purchases" period={periodDescription(period)} />
       <ReportTabs current="purchases" q={periodQuery(period)} />
