@@ -3,8 +3,10 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { signIn } from "@/lib/auth";
+import { ShopPausedError, signIn } from "@/lib/auth";
+import type { AccountStatus } from "@/lib/admin";
 import { useSession } from "@/components/session-provider";
+import { PausedSignIn } from "@/components/paused-help";
 import { Button, Field, Input, Notice, PasswordInput, Spinner } from "@/components/ui";
 
 function LoginForm() {
@@ -14,6 +16,8 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Undefined: not paused. Null: paused, but its details could not be read.
+  const [paused, setPaused] = useState<AccountStatus | null | undefined>(undefined);
   const router = useRouter();
   const { refresh } = useSession();
 
@@ -21,12 +25,14 @@ function LoginForm() {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setPaused(undefined);
     try {
       await signIn(email, password);
       await refresh();
       router.replace("/sell");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign in failed");
+      if (err instanceof ShopPausedError) setPaused(err.account);
+      else setError(err instanceof Error ? err.message : "Sign in failed");
       setBusy(false);
     }
   }
@@ -60,6 +66,7 @@ function LoginForm() {
         </Field>
 
         {error && <Notice>{error}</Notice>}
+        {paused !== undefined && <PausedSignIn account={paused} />}
 
         <Button type="submit" size="lg" disabled={busy}>
           {busy ? <Spinner /> : "Sign in"}

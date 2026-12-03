@@ -258,6 +258,13 @@ with checks as (
          exists (select 1 from pg_proc p
                    join pg_namespace n on n.oid = p.pronamespace
                   where n.nspname='public' and p.proname='admin_person_detail')
+
+  union all
+  select '0025_paused_shop_contact', 'a paused shop is told its name, the reason and who to contact',
+         exists (select 1 from pg_proc p
+                   join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='my_account_status'
+                    and p.prosrc like '%shop_name%')
 )
 
 select

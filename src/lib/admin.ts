@@ -13,6 +13,9 @@ import { adminSupabase, supabase } from "./supabase";
 
 /** What any signed-in person learns about their own account. */
 export type AccountStatus = {
+  /** From 0025; absent on a database that has not had it. */
+  shop_name?: string | null;
+  role?: "owner" | "attendant" | null;
   shop_status: "active" | "paused";
   paused_reason: string | null;
   paused_at: string | null;

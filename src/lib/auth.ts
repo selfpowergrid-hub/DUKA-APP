@@ -3,7 +3,7 @@
 import { clearLocalData, db, META_KEYS, metaGet, metaSet } from "./db";
 import { ephemeralSupabase, supabase } from "./supabase";
 import { KENYA_PHONE, toKenyaE164 } from "./phone";
-import { isShopPaused } from "./admin";
+import { isShopPaused, myAccountStatus, type AccountStatus } from "./admin";
 import { getStatus, isAuthLoss, kick, MAX_ATTEMPTS, pullAll, retryNow } from "./sync";
 import type { Session, StaffMember, UserRole } from "./types";
 
@@ -36,10 +36,38 @@ export async function signIn(email: string, password: string): Promise<Session> 
     await clearLocalData();
   }
 
-  const session = await loadProfile(data.user.id, data.user.email ?? email);
+  let session: Session;
+  try {
+    session = await loadProfile(data.user.id, data.user.email ?? email);
+  } catch (err) {
+    if (err instanceof Error && isShopPaused(err.message)) {
+      // The password was right; the shop is paused. Ask the one question a
+      // paused shop may still ask — why, and who to call — then let go of the
+      // sign-in, since nothing else will answer it.
+      const account = await myAccountStatus().catch(() => null);
+      await sb.auth.signOut({ scope: "local" }).catch(() => {});
+      throw new ShopPausedError(err.message, account);
+    }
+    throw err;
+  }
   await metaSet(META_KEYS.session, session);
   await pullAll(session);
   return session;
+}
+
+/**
+ * Sign-in refused because the provider has paused this shop (0023). Carries
+ * what the sign-in page shows instead of one red line: the shop, the reason,
+ * and who to contact. Only someone with the right password gets this far —
+ * a wrong one is still just "wrong email or password".
+ */
+export class ShopPausedError extends Error {
+  readonly account: AccountStatus | null;
+  constructor(message: string, account: AccountStatus | null) {
+    super(message);
+    this.name = "ShopPausedError";
+    this.account = account;
+  }
 }
 
 export async function signUpOwner(args: {

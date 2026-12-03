@@ -29,6 +29,20 @@ const VARIANTS: Record<Variant, string> = {
   ghost: "bg-transparent text-muted active:bg-line/40 lg:hover:text-ink",
 };
 
+const BUTTON_SIZES = {
+  md: "min-h-12 px-4 text-base",
+  lg: "min-h-14 px-5 text-lg",
+  xl: "min-h-20 px-6 text-2xl",
+};
+
+/**
+ * A Button's look as a class string, for a link that does a button's job —
+ * tel:, mailto:, WhatsApp — so it is one real <a>, not a button inside a link.
+ */
+export function buttonLook(variant: Variant = "primary", size: keyof typeof BUTTON_SIZES = "md"): string {
+  return `inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition-all active:scale-[0.98] outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:opacity-40 ${VARIANTS[variant]} ${BUTTON_SIZES[size]}`;
+}
+
 /** Min height 48px, always. No exceptions anywhere in the app. */
 export function Button({
   variant = "primary",
@@ -40,16 +54,8 @@ export function Button({
   variant?: Variant;
   size?: "md" | "lg" | "xl";
 }) {
-  const sizes = {
-    md: "min-h-12 px-4 text-base",
-    lg: "min-h-14 px-5 text-lg",
-    xl: "min-h-20 px-6 text-2xl",
-  };
   return (
-    <button
-      {...props}
-      className={`inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition-all active:scale-[0.98] outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:opacity-40 ${VARIANTS[variant]} ${sizes[size]} ${className}`}
-    >
+    <button {...props} className={`${buttonLook(variant, size)} ${className}`}>
       {children}
     </button>
   );

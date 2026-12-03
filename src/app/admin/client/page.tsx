@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  getSettings,
   listPlans,
   personDetail,
   makeTemporaryPassword,
@@ -234,6 +235,14 @@ function PauseCard({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const paused = d.shop.status === "paused";
+  // A paused shop is shown the provider's contacts. With none saved it is shown
+  // nothing to call — say so here, where the pausing happens.
+  const [noContacts, setNoContacts] = useState(false);
+  useEffect(() => {
+    getSettings()
+      .then((s) => setNoContacts(!s.support_phone && !s.support_email))
+      .catch(() => {});
+  }, []);
 
   async function go(status: "active" | "paused") {
     setBusy(true);
@@ -273,7 +282,7 @@ function PauseCard({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
           <h2 className="text-lg font-bold">Pause this shop</h2>
           <p className="text-sm text-muted">
             For non-payment. Everyone in the shop is stopped from selling and recording until you resume
-            it. Nothing is deleted, and the shop is shown your reason and your contact details.
+            it. Nothing is deleted. When they sign in they are shown the reason below and your contact details.
           </p>
           {!confirm ? (
             <Button variant="neutral" className="mt-3 sm:w-48" onClick={() => setConfirm(true)}>
@@ -281,7 +290,7 @@ function PauseCard({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
             </Button>
           ) : (
             <div className="mt-3 flex flex-col gap-3">
-              <Field label="Reason (the shop sees this)">
+              <Field label="Reason — the shop sees this, word it for them">
                 <Input
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
@@ -301,6 +310,17 @@ function PauseCard({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
             </div>
           )}
         </>
+      )}
+      {noContacts && (
+        <div className="mt-3">
+          <Notice tone="warn">
+            Paused shops can&apos;t see how to reach you: your phone and email aren&apos;t set.{" "}
+            <Link href="/admin?tab=settings" className="underline">
+              Add them in Settings
+            </Link>
+            .
+          </Notice>
+        </div>
       )}
       {error && (
         <div className="mt-3">

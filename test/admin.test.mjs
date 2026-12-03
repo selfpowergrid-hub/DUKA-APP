@@ -214,6 +214,21 @@ expect(
   status.shop_status === "paused" && status.paused_reason === "November not paid",
   JSON.stringify(status),
 );
+expect(
+  "…including which shop it is, and that this person is its owner (0025)",
+  status.shop_name === "Duka A" && status.role === "owner" && status.paused_at !== null,
+  JSON.stringify(status),
+);
+const cashierStatus = (await as(cashierA, () => q("select public.my_account_status() s"))).rows[0].s;
+expect(
+  "…and a cashier learns the same, marked as a cashier — so the sign-in page can say who to involve",
+  cashierStatus.shop_name === "Duka A" && cashierStatus.role === "attendant" && cashierStatus.paused_reason === "November not paid",
+  JSON.stringify(cashierStatus),
+);
+expect(
+  "…while someone in another shop learns only about their own",
+  (await as(ownerB, () => q("select public.my_account_status() s"))).rows[0].s.shop_status === "active",
+);
 const unpause = await refused(() => as(ownerA, () => q("update public.shops set status = 'active' where id = $1", [shopA])));
 expect("a paused owner cannot un-pause their own shop", unpause !== null && (await q("select status from public.shops where id=$1", [shopA])).rows[0].status === "paused", unpause);
 expect(
