@@ -204,8 +204,9 @@ function PricingForm({ saved, onSaved }: { saved: Pricing; onSaved: () => void }
         </Field>
       </div>
       <p className="text-sm text-muted">
-        The automatic pause after the grace period is switched on in the next step, together with the reminders
-        clients see — nobody is paused before they can see why.
+        Clients are reminded in the app from 5 days before their paid-up date (or trial) ends. A shop still
+        unpaid when the grace period is over pauses by itself, and opens again the moment you record its
+        payment. Free (complimentary) shops never pause for payment.
       </p>
 
       {error && <Notice>{error}</Notice>}

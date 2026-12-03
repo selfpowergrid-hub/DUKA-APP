@@ -285,6 +285,44 @@ const rangeFrom = dayOffset(20);
 const rangeTo = dayOffset(5);
 const oldMonth = dayOffset(130).slice(0, 7);
 const purchaseDay = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+
+// The shop's own account (0028): three days overdue, so the red reminder
+// strip is on every screen, with big prices and the longest pay details.
+const SHOP_ACCOUNT = {
+  shop_name: "Duka ya Mama Njeri", role: "owner", shop_status: "active", paused_reason: null, paused_at: null,
+  plan_code: "subscription", plan_name: "Subscription", sub_status: "active", period_end: dayOffset(3),
+  is_admin: false, provider_name: "LogiQ Systems Kenya", support_phone: "+254712345678", support_email: "accounts.and.support@example.co.ke",
+  lapsed: false, today: dayOffset(0), grace_days: 14, pause_on: dayOffset(-12),
+  prices: { price_monthly: 125000, free_months_6: 1, free_months_12: 2, price_outright: 2500000, maintenance_yearly: 300000 },
+  pay_code: "DL000000", pay_paybill: "24724700", pay_till: "98765432",
+  pay_note: "Bank: Equity Bank, Kenyatta Avenue branch\nAccount 0123456789012, LogiQ Systems Kenya Limited",
+};
+// …and the same shop once the grace period is over: paused for not paying.
+const LAPSED_ACCOUNT = {
+  ...SHOP_ACCOUNT, shop_status: "paused", lapsed: true, period_end: dayOffset(20), pause_on: dayOffset(5),
+  paused_reason: "The payment is overdue", paused_at: new Date(Date.now() - 5 * 86_400_000).toISOString(),
+};
+const MY_PAYMENTS = [
+  { id: "mp1", paid_on: dayOffset(40), amount: 625000, method: "mpesa", reference: "SGH7X2K9LM", kind: "months", months: 6, free_months: 1, covers_until: dayOffset(3) },
+  { id: "mp2", paid_on: dayOffset(220), amount: 125000, method: "mpesa", reference: null, kind: "months", months: 1, free_months: 0, covers_until: dayOffset(190) },
+];
+let currentAccount = SHOP_ACCOUNT;
+async function setAccount(page, account) {
+  return page.evaluate(async (value) => {
+    const db = await new Promise((res, rej) => {
+      const r = indexedDB.open("duka-lite");
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    await new Promise((res, rej) => {
+      const tx = db.transaction("meta", "readwrite");
+      tx.objectStore("meta").put({ key: "account_status", value });
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+    db.close();
+  }, account);
+}
 const PURCHASES = [
   {
     id: PURCHASE_ID,
@@ -429,6 +467,8 @@ for (const vp of VIEWPORTS) {
   await ctx.route("**/rest/v1/rpc/is_platform_admin*", (route) => route.fulfill({ json: true }));
   await ctx.route("**/rest/v1/rpc/admin_billing_summary*", (route) => route.fulfill({ json: ADMIN_BILLING }));
   await ctx.route("**/rest/v1/rpc/admin_get_pricing*", (route) => route.fulfill({ json: ADMIN_PRICING }));
+  await ctx.route("**/rest/v1/rpc/my_account_status*", (route) => route.fulfill({ json: currentAccount }));
+  await ctx.route("**/rest/v1/rpc/my_payments*", (route) => route.fulfill({ json: MY_PAYMENTS }));
   await ctx.route("**/rest/v1/rpc/admin_get_settings*", (route) =>
     route.fulfill({ json: { provider_name: "LogiQ", support_phone: "+254712345678", support_email: "support@example.com" } }),
   );
@@ -457,6 +497,8 @@ for (const vp of VIEWPORTS) {
     payments: SUPPLIER_PAYMENTS,
     credits: SUPPLIER_CREDITS,
   });
+  currentAccount = SHOP_ACCOUNT;
+  await setAccount(page, SHOP_ACCOUNT);
   // The admin dashboard has its own sign-in (app/admin), stored under its own
   // key: give this browser one, so the admin pages are laid out, not the
   // admin sign-in page.
@@ -503,6 +545,8 @@ for (const vp of VIEWPORTS) {
     "/reports/purchases",
     "/reports/suppliers",
     "/settings",
+    "/settings?tab=plan",
+    "/sell?lapsed",
     "/help",
     "/activity",
     "/admin",
@@ -510,6 +554,13 @@ for (const vp of VIEWPORTS) {
     `/admin/client?shop=${ADMIN_DETAIL.shop.id}&user=${ADMIN_USERS[1].user_id}`,
     `/admin/client?user=${ADMIN_NOSHOP.user_id}`,
   ]) {
+    // "?lapsed": the shop paused for not paying (0028) — the paused screen
+    // with the way to pay on it. Every other page: overdue, with the strip.
+    const account = route.endsWith("?lapsed") ? LAPSED_ACCOUNT : SHOP_ACCOUNT;
+    if (account !== currentAccount) {
+      currentAccount = account;
+      await setAccount(page, account);
+    }
     await page.goto(`${BASE}${route}`, { waitUntil: "networkidle" });
     await page.waitForTimeout(700);
 
@@ -574,6 +625,23 @@ for (const vp of VIEWPORTS) {
       if (await form.count()) {
         await form.scrollIntoViewIfNeeded();
         await form.screenshot({ path: `${OUT}/${vp.name}${slug}_pricing.png` });
+      }
+    }
+
+    // How to pay (0028): below the fold on every screen, with the longest
+    // Paybill, Till and bank details.
+    if (route === "/settings?tab=plan") {
+      const card = page.locator("section", { has: page.getByRole("heading", { name: "Pay for Duka Lite" }) });
+      if (await card.count()) {
+        await card.scrollIntoViewIfNeeded();
+        await card.screenshot({ path: `${OUT}/${vp.name}_plan_pay.png` });
+      }
+    }
+    if (route === "/admin?tab=settings") {
+      const form = page.locator("form", { has: page.getByRole("heading", { name: "How clients pay you" }) });
+      if (await form.count()) {
+        await form.scrollIntoViewIfNeeded();
+        await form.screenshot({ path: `${OUT}/${vp.name}_admin_contacts.png` });
       }
     }
 

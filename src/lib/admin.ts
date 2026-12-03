@@ -2,7 +2,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { adminSupabase, supabase } from "./supabase";
-import type { PayKind, Pricing, Term } from "./billing";
+import type { PayKind, PriceList, Pricing, Term } from "./billing";
 
 /**
  * The provider's admin (migration 0023). Every call here is a database
@@ -28,6 +28,37 @@ export type AccountStatus = {
   provider_name: string | null;
   support_phone: string | null;
   support_email: string | null;
+  // From 0028; absent on a database that has not had it.
+  /** Paused for not paying (not by hand): paying brings it straight back. */
+  lapsed?: boolean;
+  /** The server's Kenyan date when this was asked. */
+  today?: string;
+  grace_days?: number;
+  /** The day an unpaid shop pauses. */
+  pause_on?: string | null;
+  /** The price list, for a shop that pays (null for a free one). */
+  prices?: ShopPrices | null;
+  /** The Paybill account number for this shop. */
+  pay_code?: string | null;
+  pay_paybill?: string | null;
+  pay_till?: string | null;
+  pay_note?: string | null;
+};
+
+/** What a paying shop is shown of the price list (0028). */
+export type ShopPrices = PriceList;
+
+/** One of the shop's own payments, as its owner sees it (0028). */
+export type MyPayment = {
+  id: string;
+  paid_on: string;
+  amount: number;
+  method: string;
+  reference: string | null;
+  kind: "months" | "outright" | "maintenance" | "other" | null;
+  months: number | null;
+  free_months: number | null;
+  covers_until: string | null;
 };
 
 export type AdminUser = {
@@ -70,6 +101,9 @@ export type BillingSummary = {
   trialing: number;
   due_soon: number;
   overdue: number;
+  /** From 0028. */
+  grace_days?: number;
+  unpaid_paused?: number;
   by_plan: Record<string, number>;
 };
 
@@ -143,6 +177,8 @@ async function call<T>(
 
 /** For the SHOP app: how this shop's own account stands. */
 export const myAccountStatus = () => call<AccountStatus | null>("my_account_status", {}, supabase());
+/** For the SHOP app: the owner's payment history (a cashier gets none). Works while paused. */
+export const myPayments = () => call<MyPayment[]>("my_payments", {}, supabase());
 
 // ---------------------------------------------------------------------------
 // The admin dashboard's own sign-in
@@ -316,7 +352,8 @@ export const deleteShop = (shopId: string, typedName: string) =>
 export const deletePerson = (userId: string, typedEmail: string) =>
   call<void>("admin_delete_person", { p_user: userId, p_confirm_email: typedEmail });
 
-export const setSetting = (key: "provider_name" | "support_phone" | "support_email", value: string) =>
+export type SettingKey = "provider_name" | "support_phone" | "support_email" | "pay_paybill" | "pay_till" | "pay_note";
+export const setSetting = (key: SettingKey, value: string) =>
   call<void>("admin_set_setting", { p_key: key, p_value: value });
 
 /** A temporary password that is easy to read out over the phone. */

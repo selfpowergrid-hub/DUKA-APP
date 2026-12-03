@@ -9,6 +9,7 @@ import { useSession } from "./session-provider";
 import { signOut } from "@/lib/auth";
 import { useSyncStatus } from "@/hooks/use-sync-status";
 import { PausedScreen } from "./paused-screen";
+import { BillingBanner } from "./billing-help";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { todayInNairobi } from "@/lib/format";
@@ -400,6 +401,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           {/* On every screen: an expired sign-in blocks all sending, and the
               user must be told where they are, not only on Settings. */}
           <SessionExpiredBanner />
+          {/* From 5 days before the plan runs out until the shop would pause. */}
+          <BillingBanner />
           {paused && sync.account && !openWhilePaused(pathname) ? (
             <PausedScreen account={sync.account} />
           ) : (

@@ -3,6 +3,7 @@
 import type { AccountStatus } from "@/lib/admin";
 import { formatKenyaPhone, KENYA_PHONE } from "@/lib/phone";
 import { buttonLook } from "./ui";
+import { PayPanel } from "./billing-help";
 
 /**
  * What a paused shop is told, wherever it meets the pause (migrations 0023,
@@ -131,14 +132,28 @@ export function PausedSignIn({ account }: { account: AccountStatus | null }) {
           <p className="mt-2 text-base font-semibold text-ink">Reason: {account.paused_reason}</p>
         )}
         <p className="mt-2 text-base text-ink">
-          Nothing has been deleted. Once {provider} restores it, sign in again and carry on — any sales
-          already on your phone send by themselves.
+          Nothing has been deleted. Once {account?.lapsed ? "the payment is recorded" : `${provider} restores it`}, sign
+          in again and carry on — any sales already on your phone send by themselves.
         </p>
       </div>
 
+      {account?.lapsed && !cashier && (
+        <div className="rounded-2xl border border-line bg-surface p-4 shadow-sm sm:p-5">
+          <h2 className="text-lg font-bold">Pay to carry on</h2>
+          <p className="mt-1 mb-3 text-base text-muted">
+            The shop opens again as soon as {provider} records the payment.
+          </p>
+          <PayPanel account={account} provider={provider} />
+        </div>
+      )}
+
       <div className="rounded-2xl border border-line bg-surface p-4 shadow-sm sm:p-5">
         <h2 className="text-lg font-bold">
-          {cashier ? `Your shop owner can sort this out with ${provider}` : `To restore it, contact ${provider}`}
+          {cashier
+            ? `Your shop owner can sort this out with ${provider}`
+            : account?.lapsed
+              ? `Questions? Contact ${provider}`
+              : `To restore it, contact ${provider}`}
         </h2>
         {cashier && <p className="mt-1 text-base text-muted">Or reach them yourself:</p>}
         <div className="mt-3">

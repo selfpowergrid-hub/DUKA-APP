@@ -557,5 +557,94 @@ expect("…dated in Kenya", bill.today === today);
 const actionsNow = (await q("select action from public.platform_audit")).rows.map((r) => r.action);
 expect("price changes are in the trail", actionsNow.includes("pricing_changed"));
 
+// =========================================================================
+// 9. How to pay, and the automatic pause after the grace period (0028)
+// =========================================================================
+await as(provider, () => q("select public.admin_set_setting('pay_paybill', '247247')"));
+const badPaybill = await refused(() => as(provider, () => q("select public.admin_set_setting('pay_paybill', '24-72')")));
+expect("a Paybill number is digits only", /5 to 8 digits/.test(badPaybill ?? ""), badPaybill);
+const ownerSetsPay = await refused(() => as(ownerA, () => q("select public.admin_set_setting('pay_paybill', '111111')")));
+expect("…and only the provider sets it", /provider's admins/.test(ownerSetsPay ?? ""), ownerSetsPay);
+
+// A shop with an owner and a cashier, on a subscription.
+const lapseOwner = await signUp("owner@lapse.ke", { shop_name: "Lapse Duka", full_name: "Lapse" });
+const lapseShop = await shopOf(lapseOwner);
+await as(lapseOwner, () => q("select public.create_attendant('cashier@lapse.ke', 'Cashier')"));
+const lapseCashier = await signUp("cashier@lapse.ke", {});
+await q("update auth.users set email_confirmed_at = now() where id = $1", [lapseCashier]);
+await q(
+  `insert into public.products (id, shop_id, name, unit, buying_price, selling_price)
+   values ('00000000-0000-4000-8000-0000000000c1', $1, 'Sukari', 'pc', 100, 150)`,
+  [lapseShop],
+);
+const setEnd = (shop, plan, status, end) =>
+  as(provider, () => q(`select public.admin_set_subscription($1, $2, $3, $4::date, null)`, [shop, plan, status, end]));
+const shopWorks = async (uid) =>
+  (await refused(() => as(uid, () => q("select public.current_shop_id()")))) === null;
+const statusOf = async (uid) => (await as(uid, () => q("select public.my_account_status() s"))).rows[0].s;
+
+await setEnd(lapseShop, "subscription", "active", await plusDays(-14));
+expect("on the last day of the grace period the shop still works", await shopWorks(lapseOwner));
+const graceStatus = await statusOf(lapseOwner);
+expect(
+  "…and is told the day it would pause, and how to pay",
+  graceStatus.shop_status === "active" && graceStatus.pause_on === (await plusDays(1)) &&
+    graceStatus.pay_paybill === "247247" && /^DL[0-9A-F]{6}$/.test(graceStatus.pay_code) &&
+    graceStatus.prices?.price_monthly === 1000 && graceStatus.grace_days === 14 && graceStatus.today === today,
+  JSON.stringify(graceStatus),
+);
+
+await setEnd(lapseShop, "subscription", "active", await plusDays(-15));
+const lapsedErr = await refused(() => as(lapseOwner, () => q("select public.current_shop_id()")));
+expect("the day after the grace period, the shop pauses by itself", /account is paused/.test(lapsedErr ?? ""), lapsedErr);
+const lapsedRead = await refused(() => as(lapseOwner, () => q("select count(*) from public.products")));
+expect("…every read is refused, never answered empty", /account is paused/.test(lapsedRead ?? ""), lapsedRead);
+expect("…for the cashier too", !(await shopWorks(lapseCashier)));
+const lapsedStatus = await statusOf(lapseOwner);
+expect(
+  "…and the shop is told it is paused for an overdue payment, and how to pay",
+  lapsedStatus.shop_status === "paused" && lapsedStatus.lapsed === true &&
+    /overdue/.test(lapsedStatus.paused_reason) && lapsedStatus.pay_code === graceStatus.pay_code,
+  JSON.stringify(lapsedStatus),
+);
+const sum2 = (await as(provider, () => q("select public.admin_billing_summary() s"))).rows[0].s;
+expect("the admin's tiles count shops paused for not paying", sum2.unpaid_paused === 1 && sum2.grace_days === 14, JSON.stringify(sum2));
+expect("nothing was changed in the shop itself", (await q("select status from public.shops where id = $1", [lapseShop])).rows[0].status === "active");
+
+const paysBefore = (await as(lapseOwner, () => q("select public.my_payments() p"))).rows[0].p;
+const rBack = await pay(lapseShop, "months", 1, 1000);
+expect("recording a payment brings it straight back", await shopWorks(lapseOwner) && await shopWorks(lapseCashier));
+expect("…for a month from the day paid", rBack.covers_until === (await addMonthsSql(today, 1)), JSON.stringify(rBack));
+const mine = (await as(lapseOwner, () => q("select public.my_payments() p"))).rows[0].p;
+expect("the owner sees their payment history", paysBefore.length === 0 && mine.length === 1 && mine[0].months === 1, JSON.stringify(mine));
+const cashierPays = (await as(lapseCashier, () => q("select public.my_payments() p"))).rows[0].p;
+expect("…a cashier does not", cashierPays.length === 0);
+const otherPays = (await as(ownerB, () => q("select public.my_payments() p"))).rows[0].p;
+expect("…nor does another shop", !otherPays.some((p) => p.id === mine[0].id));
+
+await setEnd(lapseShop, "subscription", "active", await plusDays(-15));
+const paidWhilePaused = (await as(lapseOwner, () => q("select public.my_payments() p"))).rows[0].p;
+expect("a paused owner can still see what they paid", paidWhilePaused.length === 1);
+
+await setEnd(lapseShop, "subscription", "trialing", await plusDays(-15));
+expect("a trial that ended long ago pauses too", /trial has ended/.test((await statusOf(lapseOwner)).paused_reason ?? ""));
+await setEnd(lapseShop, "outright", "active", await plusDays(-15));
+expect("…and unpaid maintenance", /maintenance/.test((await statusOf(lapseOwner)).paused_reason ?? ""));
+await setEnd(lapseShop, "free", "active", await plusDays(-400));
+expect("a free (complimentary) shop never pauses for payment", await shopWorks(lapseOwner));
+await setEnd(lapseShop, "subscription", "cancelled", await plusDays(-400));
+expect("…nor does a cancelled subscription (the provider pauses those by hand)", await shopWorks(lapseOwner));
+
+await setEnd(lapseShop, "subscription", "active", await plusDays(-15));
+await as(provider, () => q("select public.admin_set_shop_status($1, 'paused', 'Moved away')", [lapseShop]));
+const both = await statusOf(lapseOwner);
+expect("a pause by hand keeps its own reason", both.paused_reason === "Moved away" && both.lapsed === false, JSON.stringify(both));
+await as(provider, () => q("select public.admin_set_shop_status($1, 'active', null)", [lapseShop]));
+expect("…and lifting it still leaves the unpaid pause", !(await shopWorks(lapseOwner)));
+expect(
+  "the pay code is the same in SQL and in the app",
+  (await q("select public.shop_pay_code($1) c", [lapseShop])).rows[0].c === "DL" + lapseShop.replace(/-/g, "").slice(0, 6).toUpperCase(),
+);
+
 console.log(failures ? `\n${failures} ADMIN CHECK(S) FAILED` : "\nALL ADMIN CHECKS PASSED");
 process.exit(failures ? 1 : 0);

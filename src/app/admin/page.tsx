@@ -12,14 +12,14 @@ import {
   type AdminUser,
   type BillingSummary,
 } from "@/lib/admin";
-import { billingState, standingName, type BillingKind } from "@/lib/billing";
+import { billingState, payCode, standingName, type BillingKind } from "@/lib/billing";
 import { PricingEditor } from "@/components/admin-pricing";
 import { isMissingMigration } from "@/lib/sync";
 import { formatDay, money, todayInNairobi } from "@/lib/format";
 import { formatKenyaPhone, toKenyaE164, localPart } from "@/lib/phone";
 import { SectionTabs, ActionBar } from "@/components/section-tabs";
 import { PhoneInput } from "@/components/phone-input";
-import { Button, Field, Input, Notice, PasswordInput, SearchInput, Spinner } from "@/components/ui";
+import { Button, FIELD, Field, Input, Notice, PasswordInput, SearchInput, Spinner } from "@/components/ui";
 import { StatusBadge } from "@/components/admin-status-badge";
 
 /**
@@ -136,7 +136,13 @@ function People() {
   const stateOf = useCallback(
     (u: AdminUser) => {
       if (!u.shop_id) return null;
-      return billingState({ planCode: u.plan_code, status: u.sub_status, periodEnd: u.period_end, today: billing?.today ?? todayInNairobi() });
+      return billingState({
+        planCode: u.plan_code,
+        status: u.sub_status,
+        periodEnd: u.period_end,
+        today: billing?.today ?? todayInNairobi(),
+        graceDays: billing?.grace_days ?? null,
+      });
     },
     [billing],
   );
@@ -164,28 +170,32 @@ function People() {
     for (const u of users ?? []) {
       if (!u.shop_id || !u.shop_status) continue;
       const prev = map.get(u.shop_id);
-      if (!prev || u.joined_at < prev.created) map.set(u.shop_id, { status: u.shop_status, created: u.joined_at });
+      // Paused for not paying (0028) counts as paused.
+      const status = stateOf(u)?.kind === "lapsed" ? "paused" : u.shop_status;
+      if (!prev || u.joined_at < prev.created) map.set(u.shop_id, { status, created: u.joined_at });
     }
     return [...map.values()];
-  }, [users]);
+  }, [users, stateOf]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const digits = q.replace(/\D/g, "");
     return (users ?? []).filter((u) => {
-      if (filter === "active" && !(u.shop_status === "active" && u.user_active)) return false;
-      if (filter === "paused" && u.shop_status !== "paused") return false;
+      const lapsed = stateOf(u)?.kind === "lapsed";
+      if (filter === "active" && !(u.shop_status === "active" && u.user_active && !lapsed)) return false;
+      if (filter === "paused" && u.shop_status !== "paused" && !lapsed) return false;
       if (filter === "off" && (u.user_active || !u.shop_id)) return false;
       if (filter === "noshop" && u.shop_id) return false;
       if (filter === "owners" && u.role !== "owner") return false;
       if (filter === "trial" && stateOf(u)?.kind !== "trial") return false;
       if (filter === "due" && stateOf(u)?.kind !== "due") return false;
-      if (filter === "overdue" && stateOf(u)?.kind !== "overdue") return false;
+      if (filter === "overdue" && stateOf(u)?.kind !== "overdue" && !lapsed) return false;
       if (!q) return true;
       return (
         (u.full_name ?? "").toLowerCase().includes(q) ||
         (u.email ?? "").toLowerCase().includes(q) ||
         (u.shop_name ?? "").toLowerCase().includes(q) ||
+        (u.shop_id !== null && q.length >= 4 && payCode(u.shop_id).toLowerCase().includes(q)) ||
         (digits.length >= 3 && (u.phone ?? "").includes(digits.replace(/^0/, "")))
       );
     });
@@ -237,7 +247,13 @@ function People() {
         { label: "Income this month", value: money(Number(billing.income_this_month)), sub: `${billing.payments_this_month} ${billing.payments_this_month === 1 ? "payment" : "payments"} · last month ${money(Number(billing.income_last_month))}` },
         { label: "On trial", value: String(billing.trialing), filter: "trial" as Filter },
         { label: "Due in 7 days", value: String(billing.due_soon), filter: "due" as Filter, warn: billing.due_soon > 0 },
-        { label: "Overdue", value: String(billing.overdue), filter: "overdue" as Filter, alert: billing.overdue > 0 },
+        {
+          label: "Overdue",
+          value: String(billing.overdue),
+          filter: "overdue" as Filter,
+          alert: billing.overdue > 0,
+          sub: billing.unpaid_paused ? `${billing.unpaid_paused} paused for not paying` : undefined,
+        },
       ]
     : [];
 
@@ -283,7 +299,7 @@ function People() {
 
       <ActionBar>
         <div className="md:min-w-72 md:flex-1">
-          <SearchInput value={search} onChange={setSearch} placeholder="Search name, email, phone or shop" />
+          <SearchInput value={search} onChange={setSearch} placeholder="Search name, email, phone, shop or pay code" />
         </div>
         <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 md:mx-0 md:px-0">
           {FILTERS.map(([key, label]) => (
@@ -336,7 +352,7 @@ function People() {
                 <td className="tabular px-4 py-3 whitespace-nowrap">{u.phone ? formatKenyaPhone(u.phone) : "—"}</td>
                 <td className="px-4 py-3">{u.shop_name ?? <span className="text-muted">No shop yet</span>}</td>
                 <td className="px-4 py-3">
-                  <StatusBadge user={u} />
+                  <StatusBadge user={u} lapsed={stateOf(u)?.kind === "lapsed"} />
                 </td>
                 <td className="px-4 py-3">
                   <PlanCell u={u} state={stateOf(u)} />
@@ -362,7 +378,7 @@ function People() {
                   <span className="block truncate font-semibold">{u.full_name || u.email}</span>
                   <span className="block truncate text-sm text-muted">{u.email}</span>
                 </span>
-                <StatusBadge user={u} />
+                <StatusBadge user={u} lapsed={stateOf(u)?.kind === "lapsed"} />
               </span>
               <span className="text-sm text-muted">
                 {u.shop_name ?? "No shop yet"} · {roleWord(u.role)}
@@ -387,6 +403,7 @@ const KIND_TONE: Record<BillingKind, string> = {
   paid: "text-cash-dark",
   due: "text-warn",
   overdue: "text-danger font-semibold",
+  lapsed: "text-danger font-semibold",
   cancelled: "text-muted",
   unset: "text-muted",
 };
@@ -433,6 +450,9 @@ function ProviderSettings() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [paybill, setPaybill] = useState("");
+  const [till, setTill] = useState("");
+  const [payNote, setPayNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -445,6 +465,9 @@ function ProviderSettings() {
         setName(s.provider_name ?? "");
         setPhone(localPart(s.support_phone));
         setEmail(s.support_email ?? "");
+        setPaybill(s.pay_paybill ?? "");
+        setTill(s.pay_till ?? "");
+        setPayNote(s.pay_note ?? "");
       } catch (err) {
         setError(err instanceof Error ? err.message : "Could not load");
       }
@@ -463,9 +486,20 @@ function ProviderSettings() {
       await setSetting("provider_name", name);
       await setSetting("support_phone", fullPhone);
       await setSetting("support_email", email);
-      setMsg("Saved. A paused shop now sees these details.");
+      for (const [label, v] of [["The Paybill number", paybill], ["The Till number", till]] as const) {
+        if (v && !/^d{5,8}$/.test(v)) throw new Error(`${label} is 5 to 8 digits.`);
+      }
+      await setSetting("pay_paybill", paybill);
+      await setSetting("pay_till", till);
+      await setSetting("pay_note", payNote);
+      setMsg("Saved. Clients see these when they pay, and a paused shop sees who to call.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save");
+      const m = err instanceof Error ? err.message : "";
+      setError(
+        /check constraint|platform_settings_key/i.test(m)
+          ? "Your contact details are saved. To save how clients pay, first run supabase/migrations/0028_billing_enforcement.sql."
+          : m || "Could not save",
+      );
     } finally {
       setBusy(false);
     }
@@ -482,7 +516,9 @@ function ProviderSettings() {
     <form onSubmit={save} className="flex max-w-2xl flex-col gap-4 rounded-2xl border border-line bg-surface p-4 shadow-sm sm:p-6">
       <div>
         <h2 className="text-lg font-bold">Your contact details</h2>
-        <p className="text-sm text-muted">What a paused shop is shown: who to call to restore the account.</p>
+        <p className="text-sm text-muted">
+          What clients are shown: who to call, and how to pay you. A paused shop sees them too.
+        </p>
       </div>
       <Field label="Business name" hint="How clients know you — for example LogiQ.">
         <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
@@ -493,6 +529,26 @@ function ProviderSettings() {
       <Field label="Support email">
         <Input type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={120} />
       </Field>
+      <div className="flex flex-col gap-3 border-t border-line pt-4">
+        <h3 className="font-bold">How clients pay you</h3>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="M-Pesa Paybill number" hint="Each shop is told its own account number (its pay code).">
+            <Input inputMode="numeric" value={paybill} onChange={(e) => setPaybill(e.target.value.replace(/D/g, "").slice(0, 8))} placeholder="Not used" />
+          </Field>
+          <Field label="M-Pesa Till number" hint="Buy Goods. They then send you the M-Pesa message.">
+            <Input inputMode="numeric" value={till} onChange={(e) => setTill(e.target.value.replace(/D/g, "").slice(0, 8))} placeholder="Not used" />
+          </Field>
+        </div>
+        <Field label="Anything else about paying" hint="Optional — a bank account, say. Shown as written.">
+          <textarea
+            rows={3}
+            value={payNote}
+            onChange={(e) => setPayNote(e.target.value)}
+            maxLength={300}
+            className={`w-full px-4 py-3 ${FIELD}`}
+          />
+        </Field>
+      </div>
       {error && <Notice>{error}</Notice>}
       {msg && <Notice tone="cash">{msg}</Notice>}
       <Button type="submit" disabled={busy} className="sm:w-40">

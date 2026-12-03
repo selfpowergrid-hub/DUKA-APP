@@ -277,6 +277,12 @@ with checks as (
          exists (select 1 from pg_proc p
                    join pg_namespace n on n.oid = p.pronamespace
                   where n.nspname='public' and p.proname='admin_take_payment')
+
+  union all
+  select '0028_billing_enforcement', 'clients see their plan and how to pay; unpaid shops pause after the grace period',
+         exists (select 1 from pg_proc p
+                   join pg_namespace n on n.oid = p.pronamespace
+                  where n.nspname='public' and p.proname='my_payments')
 )
 
 select

@@ -26,6 +26,7 @@ import {
   kes,
   payOption,
   paymentCovers,
+  payCode,
   shortDay,
   standingName,
   TERMS,
@@ -233,11 +234,20 @@ function ClientScreen() {
             <div>
               <h1 className="text-2xl font-bold lg:text-3xl">{d.shop.name}</h1>
               <p className="text-muted">
-                Client since {when(d.shop.created_at)} · {standingName(d.subscription?.plan_code)}
+                Client since {when(d.shop.created_at)} · {standingName(d.subscription?.plan_code)} · pay code{" "}
+                <span className="tabular font-semibold text-ink select-all">{payCode(d.shop.id)}</span>
               </p>
             </div>
-            <StatusBadge user={{ shop_status: d.shop.status, user_active: true }} />
+            <StatusBadge user={{ shop_status: d.shop.status, user_active: true }} lapsed={lapsedState(d, pricing) !== null} />
           </header>
+
+          {lapsedState(d, pricing) && (
+            <Notice>
+              Paused automatically: {lapsedState(d, pricing)!.label.replace(/^Paused · /, "")}, past the{" "}
+              {pricing!.grace_days}-day grace period. Recording a payment opens the shop again at once. To give
+              them more time instead, move the paid-up date under How they pay.
+            </Notice>
+          )}
 
           <PauseCard d={d} onDone={load} />
 
@@ -247,7 +257,7 @@ function ClientScreen() {
               <Usage d={d} />
             </div>
             <div className="flex flex-col gap-4">
-              <PlanCard d={d} onDone={load} />
+              <PlanCard d={d} graceDays={pricing?.grace_days ?? null} onDone={load} />
               <Payments d={d} pricing={pricing} onDone={load} />
               <History d={d} />
             </div>
@@ -674,16 +684,31 @@ const STANDINGS: Array<[string, string]> = [
 ];
 
 /** One line: "Subscription — Payment due in 3 days". */
-function PlanStanding({ d }: { d: ShopDetail }) {
+/** Paused by the database for not paying (0028)? The state if so, else null. */
+function lapsedState(d: ShopDetail, pricing: Pricing | null) {
+  if (!pricing || d.shop.status === "paused") return null;
   const s = d.subscription;
   const state = billingState({
     planCode: s?.plan_code,
     status: s?.status,
     periodEnd: s?.current_period_end,
     today: todayInNairobi(),
+    graceDays: pricing.grace_days,
+  });
+  return state.kind === "lapsed" ? state : null;
+}
+
+function PlanStanding({ d, graceDays }: { d: ShopDetail; graceDays: number | null }) {
+  const s = d.subscription;
+  const state = billingState({
+    planCode: s?.plan_code,
+    status: s?.status,
+    periodEnd: s?.current_period_end,
+    today: todayInNairobi(),
+    graceDays,
   });
   const tone =
-    state.kind === "overdue"
+    state.kind === "overdue" || state.kind === "lapsed"
       ? "bg-danger-soft text-danger"
       : state.kind === "due"
         ? "bg-warn-soft text-warn"
@@ -701,7 +726,7 @@ function PlanStanding({ d }: { d: ShopDetail }) {
   );
 }
 
-function PlanCard({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
+function PlanCard({ d, graceDays, onDone }: { d: ShopDetail; graceDays: number | null; onDone: () => void }) {
   const s = d.subscription;
   const [plan, setPlan] = useState(s?.plan_code ?? "free");
   const [status, setStatus] = useState(s?.status ?? "active");
@@ -735,7 +760,7 @@ function PlanCard({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
       hint="Make a shop free, or correct its dates by hand. Recording a payment below moves the date on by itself."
     >
       <form onSubmit={save} className="flex flex-col gap-3">
-        <PlanStanding d={d} />
+        <PlanStanding d={d} graceDays={graceDays} />
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="This shop is">
             <Select value={plan} onChange={(e) => setPlan(e.target.value)}>

@@ -21,6 +21,7 @@ import Link from "next/link";
 import { InstallButton } from "@/components/install-button";
 import { StaffManagement } from "@/components/staff-management";
 import { YourDetails } from "@/components/your-details";
+import { PlanAndBilling } from "@/components/plan-billing";
 import { useSession } from "@/components/session-provider";
 import { Button, FIELD, Notice } from "@/components/ui";
 import { SectionTabs, type SectionTab } from "@/components/section-tabs";
@@ -57,7 +58,7 @@ export default function SettingsPage() {
   );
 }
 
-const TABS = ["profile", "staff", "reminders", "sync", "help"] as const;
+const TABS = ["profile", "staff", "plan", "reminders", "sync", "help"] as const;
 type Tab = (typeof TABS)[number];
 
 function SettingsScreen() {
@@ -88,7 +89,8 @@ function SettingsScreen() {
     return (TABS as readonly string[]).includes(t ?? "") ? (t as Tab) : null;
   });
   const wanted: Tab = chosen ?? (stuck.length > 0 ? "sync" : "profile");
-  const tab: Tab = wanted === "staff" && session?.role !== "owner" ? "profile" : wanted;
+  // Staff and the plan are the owner's.
+  const tab: Tab = (wanted === "staff" || wanted === "plan") && session?.role !== "owner" ? "profile" : wanted;
   function choose(key: Tab) {
     setChosen(key);
     router.replace(`/settings?tab=${key}`, { scroll: false });
@@ -134,7 +136,10 @@ function SettingsScreen() {
   const tabs: SectionTab[] = [
     { key: "profile", label: "Your details", active: tab === "profile", onSelect: () => choose("profile") },
     ...(session?.role === "owner"
-      ? [{ key: "staff", label: "Staff", active: tab === "staff", onSelect: () => choose("staff") }]
+      ? [
+          { key: "staff", label: "Staff", active: tab === "staff", onSelect: () => choose("staff") },
+          { key: "plan", label: "Plan & billing", active: tab === "plan", onSelect: () => choose("plan") },
+        ]
       : []),
     { key: "reminders", label: "Reminders", active: tab === "reminders", onSelect: () => choose("reminders") },
     {
@@ -172,6 +177,8 @@ function SettingsScreen() {
       )}
 
       {tab === "staff" && session?.role === "owner" && <StaffManagement />}
+
+      {tab === "plan" && session?.role === "owner" && <PlanAndBilling />}
 
       {/* The reminder message. Kept here rather than on the Debts screen so the
           owner sets it once when they have a minute, not while a customer is

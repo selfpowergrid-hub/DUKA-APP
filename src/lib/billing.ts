@@ -1,6 +1,6 @@
 /**
  * The provider's price list and billing arithmetic, for the admin screens
- * (migration 0027).
+ * (migration 0027) and the shop's own Plan & billing (0028).
  *
  * One price list for everyone. A shop stands one of three ways:
  *   free (complimentary) · subscription (pays for 1, 3, 6 or 12 months) ·
@@ -24,6 +24,12 @@ export type Pricing = {
   trial_days: number;
   grace_days: number;
 };
+
+/** The amounts alone — what a shop is shown of the price list. */
+export type PriceList = Pick<
+  Pricing,
+  "price_monthly" | "free_months_6" | "free_months_12" | "price_outright" | "maintenance_yearly"
+>;
 
 export type PayKind = "months" | "outright" | "maintenance";
 export type Term = 1 | 3 | 6 | 12;
@@ -53,7 +59,7 @@ export function freeMonths(p: Pick<Pricing, "free_months_6" | "free_months_12">,
 }
 
 /** The list price of a term: (months − free months) × the monthly price. */
-export function termPrice(p: Pricing, months: Term): number | null {
+export function termPrice(p: PriceList, months: Term): number | null {
   if (!p.price_monthly) return null;
   return (months - freeMonths(p, months)) * Number(p.price_monthly);
 }
@@ -66,7 +72,7 @@ export function termLabel(p: Pick<Pricing, "free_months_6" | "free_months_12">, 
 }
 
 /** What one kind of payment costs at list price, and what it is called. */
-export function payOption(p: Pricing, kind: PayKind, months?: Term): { label: string; amount: number | null } {
+export function payOption(p: PriceList, kind: PayKind, months?: Term): { label: string; amount: number | null } {
   if (kind === "months") return { label: termLabel(p, months ?? 1), amount: termPrice(p, months ?? 1) };
   if (kind === "outright") return { label: "Outright (includes the first year)", amount: p.price_outright };
   return { label: "Yearly maintenance", amount: p.maintenance_yearly };
@@ -95,20 +101,24 @@ export function standingName(planCode: string | null | undefined): string {
   return planCode === "subscription" ? "Subscription" : planCode === "outright" ? "Outright" : planCode === "free" ? "Free" : (planCode ?? "—");
 }
 
-export type BillingKind = "free" | "trial" | "paid" | "due" | "overdue" | "cancelled" | "unset";
+export type BillingKind = "free" | "trial" | "paid" | "due" | "overdue" | "lapsed" | "cancelled" | "unset";
 
 /**
  * Where a shop stands, in one word and one short line, e.g.
  * { kind: "due", label: "Due in 3 days" }. `days` is days left (negative
  * when overdue), when there is a date. Free shops are never due.
+ *
+ * Given the grace period (0028), a shop overdue for longer than it is
+ * "lapsed": paused by the database until it pays.
  */
 export function billingState(args: {
   planCode: string | null | undefined;
   status: string | null | undefined;
   periodEnd: string | null | undefined;
   today: string;
+  graceDays?: number | null;
 }): { kind: BillingKind; label: string; days: number | null } {
-  const { planCode, status, periodEnd, today } = args;
+  const { planCode, status, periodEnd, today, graceDays } = args;
   if (!planCode || planCode === "free") return { kind: "free", label: "Free", days: null };
   if (status === "cancelled") return { kind: "cancelled", label: "Cancelled", days: null };
   if (!periodEnd) return { kind: "unset", label: "No paid-up date", days: null };
@@ -117,6 +127,13 @@ export function billingState(args: {
   const what = planCode === "outright" ? "Maintenance" : "Payment";
   if (days < 0) {
     const late = -days;
+    if (graceDays != null && late > graceDays) {
+      return {
+        kind: "lapsed",
+        label: status === "trialing" ? `Paused · trial ended ${n(late, "day")} ago` : `Paused · unpaid ${n(late, "day")}`,
+        days,
+      };
+    }
     return {
       kind: "overdue",
       label:
@@ -144,4 +161,72 @@ export function shortDay(iso: string): string {
     year: "numeric",
     timeZone: "UTC",
   });
+}
+
+/** The day an unpaid shop pauses: the day after the grace period. */
+export function pauseDay(periodEnd: string, graceDays: number): string {
+  const [y, m, d] = periodEnd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + graceDays + 1)).toISOString().slice(0, 10);
+}
+
+/**
+ * The shop's pay code — the Paybill account number (0028's shop_pay_code):
+ * "DL" and the first six characters of the shop's id.
+ */
+export function payCode(shopId: string): string {
+  return `DL${shopId.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+}
+
+/** How many days before the end the shop starts being reminded. */
+export const REMIND_DAYS = 5;
+
+export type Reminder = {
+  tone: "warn" | "danger";
+  /** For the owner: "Your free trial ends in 3 days." */
+  text: string;
+  /** Days left (negative once overdue). */
+  days: number;
+  /** When overdue: the day the shop pauses unless it pays. */
+  pauseOn: string | null;
+};
+
+/**
+ * What the shop is reminded, from REMIND_DAYS (5) days before its paid-up date
+ * (or trial) ends until the day it pauses. Nothing for a free or cancelled
+ * shop, a shop paid further ahead, or one already paused (the paused
+ * screen says that).
+ */
+export function reminderFor(args: {
+  planCode: string | null | undefined;
+  status: string | null | undefined;
+  periodEnd: string | null | undefined;
+  today: string;
+  graceDays: number;
+}): Reminder | null {
+  const { planCode, status, periodEnd, today, graceDays } = args;
+  if (planCode !== "subscription" && planCode !== "outright") return null;
+  if (status === "cancelled" || !periodEnd) return null;
+  const days = daysBetween(today, periodEnd);
+  if (days > REMIND_DAYS || -days > graceDays) return null;
+  const n = (k: number) => `${k} ${k === 1 ? "day" : "days"}`;
+  const trial = status === "trialing";
+  const what = trial ? "Your free trial" : planCode === "outright" ? "Your yearly maintenance" : "Your Duka Lite subscription";
+  if (days >= 0) {
+    const when = days === 0 ? "today" : `in ${n(days)}`;
+    return {
+      tone: "warn",
+      text: planCode === "outright" && !trial ? `${what} is due ${when}.` : `${what} ends ${when}.`,
+      days,
+      pauseOn: null,
+    };
+  }
+  const pauseOn = pauseDay(periodEnd, graceDays);
+  return {
+    tone: "danger",
+    text: trial
+      ? `Your free trial has ended. Duka Lite pauses on ${shortDay(pauseOn)} unless it is paid for.`
+      : `Payment is ${n(-days)} overdue. Duka Lite pauses on ${shortDay(pauseOn)} unless it is paid.`,
+    days,
+    pauseOn,
+  };
 }

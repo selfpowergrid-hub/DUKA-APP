@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { AccountStatus } from "@/lib/admin";
 import { pausedSince, ProviderContacts, providerName } from "./paused-help";
 import { Button } from "./ui";
+import { PayPanel } from "./billing-help";
 
 /**
  * What a paused shop sees instead of the till (migration 0023).
@@ -29,15 +30,31 @@ export function PausedScreen({ account }: { account: AccountStatus }) {
           <p className="mt-2 text-base font-semibold text-ink">Reason: {account.paused_reason}</p>
         )}
         <p className="mt-3 text-base text-ink">
-          Selling and records are on hold until {provider} restores the account. Nothing has been
-          deleted: every sale already on this phone is kept, and sends by itself as soon as the
-          account is restored.
+          {account.lapsed
+            ? "Selling and records are on hold until the payment is made."
+            : `Selling and records are on hold until ${provider} restores the account.`}{" "}
+          Nothing has been deleted: every sale already on this phone is kept, and sends by itself as
+          soon as the account is restored.
         </p>
       </div>
 
+      {account.lapsed && !cashier && (
+        <div className="rounded-2xl border border-line bg-surface p-5 shadow-sm">
+          <h2 className="text-lg font-bold">Pay to carry on</h2>
+          <p className="mt-1 mb-3 text-base text-muted">
+            The shop opens again as soon as {provider} records the payment.
+          </p>
+          <PayPanel account={account} provider={provider} />
+        </div>
+      )}
+
       <div className="rounded-2xl border border-line bg-surface p-5 shadow-sm">
         <h2 className="text-lg font-bold">
-          {cashier ? `Your shop owner can sort this out with ${provider}` : `To restore it, contact ${provider}`}
+          {cashier
+            ? `Your shop owner can sort this out with ${provider}`
+            : account.lapsed
+              ? `Questions? Contact ${provider}`
+              : `To restore it, contact ${provider}`}
         </h2>
         {cashier && <p className="mt-1 text-base text-muted">Or reach them yourself:</p>}
         <div className="mt-3">

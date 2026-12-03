@@ -12,6 +12,9 @@ import {
   daysBetween,
   payOption,
   paymentCovers,
+  pauseDay,
+  payCode,
+  reminderFor,
   termLabel,
   termPrice,
   type Pricing,
@@ -68,6 +71,29 @@ expect("paid further ahead", st("subscription", "active", "2027-01-03").label ==
 expect("overdue counts the days", st("subscription", "active", "2026-11-30").label === "Overdue 3 days" && st("subscription", "active", "2026-11-30").days === -3);
 expect("no date says so", st("subscription", "active", null).kind === "unset");
 expect("cancelled", st("subscription", "cancelled", "2027-01-03").kind === "cancelled");
+
+// --- the automatic pause and the reminders (0028) ----------------------------
+const g = (planCode: string, status: string, periodEnd: string | null) =>
+  billingState({ planCode, status, periodEnd, today, graceDays: 14 });
+expect("in the grace period it is still just overdue", g("subscription", "active", "2026-11-19").kind === "overdue");
+expect("after it, paused", g("subscription", "active", "2026-11-18").label === "Paused · unpaid 15 days", g("subscription", "active", "2026-11-18").label);
+expect("…a trial too", g("subscription", "trialing", "2026-11-01").label === "Paused · trial ended 32 days ago");
+expect("…never a free shop", g("free", "active", "2020-01-01").kind === "free");
+expect("the pause day is the day after the grace period", pauseDay("2026-12-03", 14) === "2026-12-18" && pauseDay("2027-02-20", 14) === "2027-03-07");
+expect("the pay code matches the database's", payCode("3f9a2c1d-0000-4000-8000-000000000000") === "DL3F9A2C");
+
+const rem = (planCode: string, status: string, periodEnd: string | null) =>
+  reminderFor({ planCode, status, periodEnd, today, graceDays: 14 });
+expect("no reminder six days out", rem("subscription", "active", "2026-12-09") === null);
+expect("a reminder from five days out", rem("subscription", "active", "2026-12-08")?.text === "Your Duka Lite subscription ends in 5 days.", rem("subscription", "active", "2026-12-08")?.text);
+expect("…on the day", rem("subscription", "active", "2026-12-03")?.text === "Your Duka Lite subscription ends today.");
+expect("a trial's end", rem("subscription", "trialing", "2026-12-04")?.text === "Your free trial ends in 1 day.");
+expect("outright: maintenance due", rem("outright", "active", "2026-12-06")?.text === "Your yearly maintenance is due in 3 days.");
+const late = rem("subscription", "active", "2026-11-30");
+expect("overdue: says when it pauses", late?.tone === "danger" && late.pauseOn === "2026-12-15" && /3 days overdue.*15 Dec 2026/.test(late.text), late?.text);
+expect("…until the last day of grace", rem("subscription", "active", "2026-11-19")?.pauseOn === "2026-12-04");
+expect("…then the paused screen takes over", rem("subscription", "active", "2026-11-18") === null);
+expect("never for a free or cancelled shop", rem("free", "active", "2026-12-03") === null && rem("subscription", "cancelled", "2026-12-03") === null);
 
 console.log(failures ? `\n${failures} BILLING CHECK(S) FAILED` : "\nALL BILLING CHECKS PASSED");
 process.exit(failures ? 1 : 0);
