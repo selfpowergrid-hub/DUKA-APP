@@ -7,21 +7,32 @@ import {
   deletePerson,
   deleteShop,
   getSettings,
-  listPlans,
+  getPricing,
   personDetail,
   makeTemporaryPassword,
-  recordPayment,
   setPassword,
   setShopStatus,
   setSubscription,
   setUserActive,
+  takePayment,
   shopDetail,
   type PersonDetail,
-  type Plan,
   type ShopDetail,
 } from "@/lib/admin";
 import { formatDay, money, todayInNairobi } from "@/lib/format";
 import { formatKenyaPhone } from "@/lib/phone";
+import {
+  billingState,
+  kes,
+  payOption,
+  paymentCovers,
+  shortDay,
+  standingName,
+  TERMS,
+  type PayKind,
+  type Pricing,
+  type Term,
+} from "@/lib/billing";
 import { Button, Field, Input, Notice, Select, Spinner } from "@/components/ui";
 import { StatusBadge } from "@/components/admin-status-badge";
 
@@ -184,15 +195,16 @@ function ClientScreen() {
   const shopId = params.get("shop") ?? "";
   const focusUser = params.get("user");
   const [d, setD] = useState<ShopDetail | null>(null);
-  const [plans, setPlans] = useState<Plan[]>([]);
+  // The price list (0027): null before that migration — payments then wait.
+  const [pricing, setPricing] = useState<Pricing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [gone, setGone] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [detail, p] = await Promise.all([shopDetail(shopId), listPlans()]);
+      const [detail, p] = await Promise.all([shopDetail(shopId), getPricing().catch(() => null)]);
       setD(detail);
-      setPlans(p);
+      setPricing(p);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load this client");
@@ -221,7 +233,7 @@ function ClientScreen() {
             <div>
               <h1 className="text-2xl font-bold lg:text-3xl">{d.shop.name}</h1>
               <p className="text-muted">
-                Client since {when(d.shop.created_at)} · Plan {d.subscription?.plan_code ?? "—"}
+                Client since {when(d.shop.created_at)} · {standingName(d.subscription?.plan_code)}
               </p>
             </div>
             <StatusBadge user={{ shop_status: d.shop.status, user_active: true }} />
@@ -235,8 +247,8 @@ function ClientScreen() {
               <Usage d={d} />
             </div>
             <div className="flex flex-col gap-4">
-              <PlanCard d={d} plans={plans} onDone={load} />
-              <Payments d={d} onDone={load} />
+              <PlanCard d={d} onDone={load} />
+              <Payments d={d} pricing={pricing} onDone={load} />
               <History d={d} />
             </div>
           </div>
@@ -654,7 +666,42 @@ const SUB_STATUSES = [
   ["cancelled", "Cancelled"],
 ] as const;
 
-function PlanCard({ d, plans, onDone }: { d: ShopDetail; plans: Plan[]; onDone: () => void }) {
+/** The three ways a shop can stand (0027). */
+const STANDINGS: Array<[string, string]> = [
+  ["free", "Free (complimentary) — never billed"],
+  ["subscription", "Subscription — pays for 1, 3, 6 or 12 months"],
+  ["outright", "Outright — bought it, pays yearly maintenance"],
+];
+
+/** One line: "Subscription — Payment due in 3 days". */
+function PlanStanding({ d }: { d: ShopDetail }) {
+  const s = d.subscription;
+  const state = billingState({
+    planCode: s?.plan_code,
+    status: s?.status,
+    periodEnd: s?.current_period_end,
+    today: todayInNairobi(),
+  });
+  const tone =
+    state.kind === "overdue"
+      ? "bg-danger-soft text-danger"
+      : state.kind === "due"
+        ? "bg-warn-soft text-warn"
+        : state.kind === "paid"
+          ? "bg-cash-soft text-cash-dark"
+          : "bg-panel text-ink";
+  return (
+    <div className={`rounded-xl px-4 py-3 ${tone}`} role="status">
+      <p className="font-semibold">
+        {standingName(s?.plan_code)}
+        {s?.plan_code === "free" ? " (complimentary)" : ""}
+      </p>
+      <p className="text-sm">{state.kind === "free" ? "Never billed, never paused for payment." : state.label}</p>
+    </div>
+  );
+}
+
+function PlanCard({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
   const s = d.subscription;
   const [plan, setPlan] = useState(s?.plan_code ?? "free");
   const [status, setStatus] = useState(s?.status ?? "active");
@@ -663,6 +710,8 @@ function PlanCard({ d, plans, onDone }: { d: ShopDetail; plans: Plan[]; onDone: 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const isFree = plan === "free";
+  const options = STANDINGS.some(([v]) => v === plan) ? STANDINGS : [...STANDINGS, [plan, plan] as [string, string]];
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -670,8 +719,8 @@ function PlanCard({ d, plans, onDone }: { d: ShopDetail; plans: Plan[]; onDone: 
     setError(null);
     setMsg(null);
     try {
-      await setSubscription(d.shop.id, plan, status, until || null, notes || null);
-      setMsg("Saved.");
+      await setSubscription(d.shop.id, plan, isFree ? "active" : status, isFree ? null : until || null, notes || null);
+      setMsg(isFree ? "Saved. This shop is free: never billed." : "Saved.");
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save");
@@ -681,31 +730,38 @@ function PlanCard({ d, plans, onDone }: { d: ShopDetail; plans: Plan[]; onDone: 
   }
 
   return (
-    <Card title="Plan" hint="Plans and prices are coming; for now every shop starts on Free.">
+    <Card
+      title="How they pay"
+      hint="Make a shop free, or correct its dates by hand. Recording a payment below moves the date on by itself."
+    >
       <form onSubmit={save} className="flex flex-col gap-3">
+        <PlanStanding d={d} />
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Plan">
+          <Field label="This shop is">
             <Select value={plan} onChange={(e) => setPlan(e.target.value)}>
-              {plans.map((p) => (
-                <option key={p.code} value={p.code}>
-                  {p.name}
-                  {p.price_kes > 0 ? ` — KES ${p.price_kes} ${p.billing_period}` : ""}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Status">
-            <Select value={status} onChange={(e) => setStatus(e.target.value)}>
-              {SUB_STATUSES.map(([v, l]) => (
+              {options.map(([v, l]) => (
                 <option key={v} value={v}>
                   {l}
                 </option>
               ))}
             </Select>
           </Field>
-          <Field label="Paid up until" hint="Moves on by itself when you record a payment that covers a date.">
-            <Input type="date" value={until} onChange={(e) => setUntil(e.target.value)} />
-          </Field>
+          {!isFree && (
+            <Field label="Status">
+              <Select value={status} onChange={(e) => setStatus(e.target.value)}>
+                {SUB_STATUSES.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+          {!isFree && (
+            <Field label="Paid up until" hint="The last day paid for (or the last day of the trial).">
+              <Input type="date" value={until} onChange={(e) => setUntil(e.target.value)} />
+            </Field>
+          )}
           <Field label="Notes">
             <Input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={300} />
           </Field>
@@ -713,45 +769,81 @@ function PlanCard({ d, plans, onDone }: { d: ShopDetail; plans: Plan[]; onDone: 
         {error && <Notice>{error}</Notice>}
         {msg && <Notice tone="cash">{msg}</Notice>}
         <Button type="submit" disabled={busy} className="sm:w-40">
-          {busy ? <Spinner /> : "Save plan"}
+          {busy ? <Spinner /> : "Save"}
         </Button>
       </form>
     </Card>
   );
 }
 
-function Payments({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
+type PayChoice = { key: string; kind: PayKind; months: Term | null; label: string; amount: number | null };
+
+/** What this shop can pay for, at list price: months, or outright → maintenance. */
+function payChoices(pricing: Pricing, planCode: string | null | undefined): PayChoice[] {
+  if (planCode === "outright") {
+    const m = payOption(pricing, "maintenance");
+    return [{ key: "maintenance", kind: "maintenance", months: null, ...m }];
+  }
+  const months: PayChoice[] = TERMS.map((t) => ({ key: String(t), kind: "months" as const, months: t, ...payOption(pricing, "months", t) }));
+  if (pricing.price_outright) months.push({ key: "outright", kind: "outright", months: null, ...payOption(pricing, "outright") });
+  return months;
+}
+
+/** How a payment reads in the list: "6 months (1 free)", "Outright", "Maintenance". */
+function paymentWhat(p: ShopDetail["payments"][number]): string | null {
+  if (p.kind === "months" && p.months) return `${p.months} ${p.months === 1 ? "month" : "months"}${p.free_months ? ` (${p.free_months} free)` : ""}`;
+  if (p.kind === "outright") return "Outright";
+  if (p.kind === "maintenance") return "Maintenance";
+  return null;
+}
+
+function Payments({ d, pricing, onDone }: { d: ShopDetail; pricing: Pricing | null; onDone: () => void }) {
+  const planCode = d.subscription?.plan_code;
+  const choices = pricing ? payChoices(pricing, planCode) : [];
   const [open, setOpen] = useState(false);
+  const [key, setKey] = useState(choices[0]?.key ?? "1");
   const [amount, setAmount] = useState("");
+  const [amountTouched, setAmountTouched] = useState(false);
   const [method, setMethod] = useState<"mpesa" | "cash" | "bank" | "other">("mpesa");
   const [reference, setReference] = useState("");
   const [paidOn, setPaidOn] = useState(todayInNairobi());
-  const [covers, setCovers] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const choice = choices.find((c) => c.key === key) ?? choices[0];
+  // The list price, until the admin types another amount.
+  const amountValue = amountTouched ? amount : choice?.amount != null ? String(Number(choice.amount)) : "";
+  const covers = choice
+    ? paymentCovers({ kind: choice.kind, months: choice.months ?? undefined, paidOn, currentEnd: d.subscription?.current_period_end })
+    : null;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (!choice) return;
     setBusy(true);
     setError(null);
+    setMsg(null);
     try {
-      const n = Number(amount);
+      const n = Number(amountValue.replace(/,/g, ""));
       if (!(n > 0)) throw new Error("Enter the amount paid.");
-      await recordPayment({
+      const r = await takePayment({
         shopId: d.shop.id,
+        kind: choice.kind,
+        months: choice.months,
         amount: n,
         method,
         reference: reference || null,
         paidOn,
-        coversUntil: covers || null,
         note: note || null,
       });
       setOpen(false);
       setAmount("");
+      setAmountTouched(false);
       setReference("");
-      setCovers("");
       setNote("");
+      setMsg(`Recorded. Paid up until ${shortDay(r.covers_until)}.`);
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not record it");
@@ -771,6 +863,7 @@ function Payments({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
               <span className="min-w-0">
                 <span className="font-semibold">{when(p.paid_on)}</span>
                 <span className="text-muted">
+                  {paymentWhat(p) ? ` · ${paymentWhat(p)}` : ""}
                   {" "}
                   · {p.method === "mpesa" ? "M-Pesa" : p.method}
                   {p.reference ? ` ${p.reference}` : ""}
@@ -782,15 +875,52 @@ function Payments({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
           ))}
         </ul>
       )}
-      {!open ? (
+      {msg && (
+        <div className="mt-3">
+          <Notice tone="cash">{msg}</Notice>
+        </div>
+      )}
+      {!pricing ? (
+        <p className="mt-3 text-sm text-muted">
+          Set your price list first (Settings → Price list) — run supabase/migrations/0027_plans_billing.sql if it
+          is not there.
+        </p>
+      ) : !open ? (
         <Button variant="neutral" className="mt-3 sm:w-48" onClick={() => setOpen(true)}>
           + Record a payment
         </Button>
       ) : (
         <form onSubmit={save} className="mt-3 flex flex-col gap-3">
+          {planCode === "free" && (
+            <Notice tone="warn">This shop is free. Recording a payment moves it onto what it pays for.</Notice>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Amount (KES)">
-              <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+            <Field label="Paid for">
+              <Select
+                value={choice?.key ?? ""}
+                onChange={(e) => {
+                  setKey(e.target.value);
+                  setAmountTouched(false);
+                }}
+              >
+                {choices.map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {c.label}
+                    {c.amount != null ? ` — ${kes(Number(c.amount))}` : " — no price set"}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Amount paid (KES)" hint={amountTouched ? "Not the list price — that is fine." : "The list price. Change it if they paid another amount."}>
+              <Input
+                inputMode="decimal"
+                value={amountValue}
+                onChange={(e) => {
+                  setAmountTouched(true);
+                  setAmount(e.target.value.replace(/[^\d.,]/g, ""));
+                }}
+                required
+              />
             </Field>
             <Field label="How">
               <Select value={method} onChange={(e) => setMethod(e.target.value as typeof method)}>
@@ -806,13 +936,16 @@ function Payments({ d, onDone }: { d: ShopDetail; onDone: () => void }) {
             <Field label="Paid on">
               <Input type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} required />
             </Field>
-            <Field label="Covers until" hint="Optional. Moves the paid-up date on.">
-              <Input type="date" value={covers} onChange={(e) => setCovers(e.target.value)} />
-            </Field>
             <Field label="Note">
               <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />
             </Field>
           </div>
+          {covers && (
+            <p className="rounded-xl bg-cash-soft px-4 py-3 text-sm text-cash-dark" role="status">
+              Paid up until <strong>{shortDay(covers)}</strong>
+              {choice?.kind === "outright" ? " — the first year is included." : "."}
+            </p>
+          )}
           {error && <Notice>{error}</Notice>}
           <div className="flex gap-2">
             <Button type="submit" disabled={busy} className="sm:w-44">
@@ -833,6 +966,7 @@ const ACTION_WORDS: Record<string, string> = {
   shop_resumed: "Resumed the shop",
   subscription_changed: "Changed the plan",
   payment_recorded: "Recorded a payment",
+
   password_set: "Set a temporary password",
   user_disabled: "Switched off a person's sign-in",
   user_enabled: "Switched a person's sign-in back on",

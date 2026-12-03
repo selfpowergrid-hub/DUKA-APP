@@ -48,6 +48,7 @@ const MIGRATIONS = [
   "0024_admin_every_account.sql",
   "0025_paused_shop_contact.sql",
   "0026_admin_delete_account.sql",
+  "0027_plans_billing.sql",
 ];
 
 const db = new PGlite();

@@ -52,6 +52,7 @@ const EXEMPT = {
   platform_admins: "the provider's own people (0023) — no policy, reached only through is_platform_admin()",
   plans: "the price list (0023) — the same for every shop, readable by anyone signed in, written only by admins",
   platform_settings: "the provider's contact details (0023) — no policy, reached only through functions",
+  billing_settings: "the provider's price list (0027) — one row, no grants at all, reached only through admin_* functions",
 };
 
 const db = new PGlite();
@@ -248,7 +249,9 @@ await db.exec("set role authenticated;");
 const scoped = tables
   .map((t) => t.table)
   // plans is the one table every shop is MEANT to share: the price list.
-  .filter((t) => !["shops", "pending_invites", "plans"].includes(t));
+  // billing_settings is the provider's, and no shop may even read it: it is
+  // proven refused below rather than counted.
+  .filter((t) => !["shops", "pending_invites", "plans", "billing_settings"].includes(t));
 
 for (const table of scoped) {
   const seenByA = Number(
@@ -271,6 +274,16 @@ for (const table of scoped) {
     seenByA + seenByB === totalRows,
     `A=${seenByA} B=${seenByB} total=${totalRows}`,
   );
+}
+
+if (tables.some((t) => t.table === "billing_settings")) {
+  let priceListRead = null;
+  try {
+    await as(a.id, () => q("select * from public.billing_settings"));
+  } catch (e) {
+    priceListRead = e.message;
+  }
+  expect("billing_settings: no shop can read the provider's price list", /permission denied/.test(priceListRead ?? ""), priceListRead ?? "read it");
 }
 
 // A cross-shop WRITE must be refused, not merely invisible.

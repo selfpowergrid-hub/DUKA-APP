@@ -152,12 +152,16 @@ const ADMIN_USERS = [
   user_id: `00000000-0000-4000-8000-0000000ad1${String(i).padStart(2, "0")}`,
   full_name, email, phone, role, user_active, joined_at: flagAt, last_sign_in_at: i === 3 ? null : flagAt,
   email_confirmed: i !== 3, shop_id: i < 2 ? ADMIN_SHOP : "00000000-0000-4000-8000-0000000ad002",
-  shop_name, shop_status, plan_code: "free", sub_status: "active", period_end: null,
+  // Billing (0027): one shop overdue on a subscription, the other bought outright.
+  shop_name, shop_status,
+  plan_code: i < 2 ? "subscription" : "outright",
+  sub_status: "active",
+  period_end: i < 2 ? "2026-11-30" : "2099-01-10",
 }));
 const ADMIN_DETAIL = {
   shop: { id: ADMIN_SHOP, name: "Duka ya Mama Njeri", status: "paused", paused_at: flagAt,
     paused_reason: "December subscription not paid", created_at: flagAt },
-  subscription: { plan_code: "free", status: "past_due", started_at: flagAt, current_period_end: "2026-11-30", notes: "Promised to pay Friday", updated_at: flagAt },
+  subscription: { plan_code: "subscription", status: "past_due", started_at: flagAt, current_period_end: "2026-11-30", notes: "Promised to pay Friday", updated_at: flagAt },
   people: ADMIN_USERS.slice(0, 2).map((u) => ({ user_id: u.user_id, full_name: u.full_name, email: u.email, phone: u.phone,
     role: u.role, is_active: u.user_active, joined_at: u.joined_at, last_sign_in_at: u.last_sign_in_at, email_confirmed: u.email_confirmed })),
   usage: { products: 20, customers: 3, sales_30d: 142, takings_30d: 48210, sales_all: 610, last_sale_at: flagAt },
@@ -177,7 +181,16 @@ const ADMIN_PERSON = {
   shop_name_given: null, created_at: flagAt, last_sign_in_at: null, email_confirmed: false, shop_id: null, role: null,
   is_active: null, invited_by: "Duka ya Mama Njeri",
 };
-const ADMIN_PLANS = [{ code: "free", name: "Free (before plans launch)", price_kes: 0, billing_period: "free", trial_days: 0, max_staff: null, max_products: null, is_active: true }];
+const ADMIN_PLANS = [{ code: "free", name: "Free (complimentary)", price_kes: 0, billing_period: "free", trial_days: 0, max_staff: null, max_products: null, is_active: true }];
+// The provider's price list (0027), with big numbers so the table is wide.
+const ADMIN_PRICING = {
+  billing_on: true, price_monthly: 125000, free_months_6: 1, free_months_12: 2,
+  price_outright: 2500000, maintenance_yearly: 300000, trial_days: 14, grace_days: 14,
+};
+const ADMIN_BILLING = {
+  today: "2026-12-03", income_this_month: 1234500, payments_this_month: 87, income_last_month: 998000,
+  trialing: 12, due_soon: 7, overdue: 3, by_plan: { free: 18, subscription: 40, outright: 2 },
+};
 
 const ACTIVITY = [
   ["product_changed", { name: "Unga wa Ngano Exe Home Baking Flour 2kg", changes: { selling_price: [200, 180], buying_price: [150, 160] } }],
@@ -414,6 +427,8 @@ for (const vp of VIEWPORTS) {
   await ctx.route("**/rest/v1/rpc/admin_list_plans*", (route) => route.fulfill({ json: ADMIN_PLANS }));
   await ctx.route("**/rest/v1/rpc/admin_person_detail*", (route) => route.fulfill({ json: ADMIN_PERSON }));
   await ctx.route("**/rest/v1/rpc/is_platform_admin*", (route) => route.fulfill({ json: true }));
+  await ctx.route("**/rest/v1/rpc/admin_billing_summary*", (route) => route.fulfill({ json: ADMIN_BILLING }));
+  await ctx.route("**/rest/v1/rpc/admin_get_pricing*", (route) => route.fulfill({ json: ADMIN_PRICING }));
   await ctx.route("**/rest/v1/rpc/admin_get_settings*", (route) =>
     route.fulfill({ json: { provider_name: "LogiQ", support_phone: "+254712345678", support_email: "support@example.com" } }),
   );
@@ -552,6 +567,27 @@ for (const vp of VIEWPORTS) {
     }
 
     const slug = route.replace(/[\/?=]/g, "_") || "_root";
+
+    // The price list (0027): the widest form in the admin.
+    if (route === "/admin?tab=settings") {
+      const form = page.locator("form", { has: page.getByRole("button", { name: "Save price list" }) });
+      if (await form.count()) {
+        await form.scrollIntoViewIfNeeded();
+        await form.screenshot({ path: `${OUT}/${vp.name}${slug}_pricing.png` });
+      }
+    }
+
+    // On a client, open "Record a payment" — only there after a tap.
+    if (route.startsWith("/admin/client?shop")) {
+      const rec = page.getByRole("button", { name: "+ Record a payment" });
+      if (await rec.count()) {
+        await rec.click();
+        await page.waitForTimeout(300);
+        const form = page.locator("form", { has: page.getByRole("button", { name: "Record payment" }) });
+        await form.scrollIntoViewIfNeeded();
+        await form.screenshot({ path: `${OUT}/${vp.name}_admin_payment.png` });
+      }
+    }
 
     // Open the delete-for-good box (0026), with the name or email half typed:
     // it only exists after a tap, sits at the very bottom, and carries the

@@ -119,6 +119,10 @@ const ADMIN_CALLS = {
   admin_set_setting: "select public.admin_set_setting('support_phone', '+254700000000')",
   admin_delete_shop: `select public.admin_delete_shop('${shopB}', 'Duka B')`,
   admin_delete_person: `select public.admin_delete_person('${noShop}', 'wanjiku@a.ke')`,
+  admin_get_pricing: "select public.admin_get_pricing()",
+  admin_save_pricing: "select public.admin_save_pricing(true, 1, 1, 2, null, null, 14, 14)",
+  admin_take_payment: `select public.admin_take_payment('${shopB}', 'months', 12, 1, 'cash', null, null, null)`,
+  admin_billing_summary: "select public.admin_billing_summary()",
 };
 for (const [fn, sql] of Object.entries(ADMIN_CALLS)) {
   const ownerTry = await refused(() => as(ownerA, () => q(sql)));
@@ -450,6 +454,108 @@ expect(
   "…and it is in the trail",
   (await q("select count(*)::int n from public.platform_audit where action = 'person_deleted' and user_id = $1", [noShop])).rows[0].n === 1,
 );
+
+// =========================================================================
+// 8. Prices, trials and payments (0027)
+// =========================================================================
+const plusDays = async (n) => (await q("select (public.nairobi_today() + $1::int)::text d", [n])).rows[0].d;
+const today = await plusDays(0);
+const [in14, in3, ago1, ago20] = [await plusDays(14), await plusDays(3), await plusDays(-1), await plusDays(-20)];
+const addMonthsSql = async (iso, m) => (await q("select ($1::date + make_interval(months => $2))::date::text d", [iso, m])).rows[0].d;
+const subOf = async (shop) =>
+  (await q("select plan_code, status, current_period_end::text pe from public.subscriptions where shop_id = $1", [shop])).rows[0];
+const pay = (shop, kind, months, amount, paidOn = null) =>
+  as(provider, () =>
+    q("select public.admin_take_payment($1, $2, $3, $4, 'mpesa', 'QX1', $5::date, null) r", [shop, kind, months, amount, paidOn]),
+  ).then((r) => r.rows[0].r);
+
+const pricing0 = (await as(provider, () => q("select public.admin_get_pricing() p"))).rows[0].p;
+expect(
+  "billing starts switched off, with 1 and 2 free months, a 14-day trial and 14 days' grace",
+  pricing0.billing_on === false && pricing0.free_months_6 === 1 && pricing0.free_months_12 === 2 &&
+    pricing0.trial_days === 14 && pricing0.grace_days === 14,
+  JSON.stringify(pricing0),
+);
+const freeShop = await shopOf(await signUp("before@plans.ke", { shop_name: "Before Billing" }));
+expect("while billing is off, a new shop is free as before", (await subOf(freeShop)).plan_code === "free");
+
+const noPrice = await refused(() => as(provider, () => q("select public.admin_save_pricing(true, null, 1, 2, null, null, 14, 14)")));
+expect("billing cannot be switched on without a monthly price", /monthly price/.test(noPrice ?? ""), noPrice);
+const halfOutright = await refused(() => as(provider, () => q("select public.admin_save_pricing(false, 1000, 1, 2, 30000, null, 14, 14)")));
+expect("outright needs its price and its maintenance fee together", /both/.test(halfOutright ?? ""), halfOutright);
+await as(provider, () => q("select public.admin_save_pricing(true, 1000, 1, 2, 30000, 3000, 14, 14)"));
+expect("the provider sets every amount", (await as(provider, () => q("select public.admin_get_pricing() p"))).rows[0].p.price_outright === 30000);
+const peek = await refused(() => as(ownerA, () => q("select * from public.billing_settings")));
+expect("no shop can read the price list table directly", /permission denied/.test(peek ?? ""), peek);
+
+const trialShop = await shopOf(await signUp("new@plans.ke", { shop_name: "New After Billing" }));
+const trialSub = await subOf(trialShop);
+expect(
+  "with billing on, a new shop starts a 14-day free trial",
+  trialSub.plan_code === "subscription" && trialSub.status === "trialing" && trialSub.pe === in14,
+  JSON.stringify(trialSub),
+);
+expect("shops that existed before stay free", (await subOf(freeShop)).plan_code === "free" && (await subOf(shopB)).plan_code !== "subscription");
+const trialOwner = (await q("select id from public.users where shop_id = $1", [trialShop])).rows[0].id;
+expect("…and a shop on trial works normally", (await as(trialOwner, () => q("select public.current_shop_id() s"))).rows[0].s === trialShop);
+
+// 6 months paid during the trial: 6 + 1 free, from the end of the trial.
+const r6 = await pay(trialShop, "months", 6, 5000);
+expect(
+  "6 months (the price of 5) covers 6 months, running on from the end of the trial",
+  r6.covers_until === (await addMonthsSql(in14, 6)) && r6.free_months === 1,
+  JSON.stringify(r6),
+);
+const afterPay = await subOf(trialShop);
+expect("…and ends the trial", afterPay.status === "active" && afterPay.plan_code === "subscription", JSON.stringify(afterPay));
+const r12 = await pay(trialShop, "months", 12, 10000);
+expect("12 months (the price of 10) covers 12 more", r12.covers_until === (await addMonthsSql(r6.covers_until, 12)) && r12.free_months === 2, JSON.stringify(r12));
+const r1 = await pay(trialShop, "months", 1, 1000);
+expect("1 month adds 1, no free months", r1.covers_until === (await addMonthsSql(r12.covers_until, 1)) && r1.free_months === 0);
+const bad = await refused(() => pay(trialShop, "months", 2, 2000));
+expect("only 1, 3, 6 or 12 months", /1, 3, 6 or 12/.test(bad ?? ""), bad);
+const paidRow = (await q("select kind, months, free_months from public.subscription_payments where shop_id = $1 and months = 6", [trialShop])).rows[0];
+expect("the payment remembers what it was for", paidRow.kind === "months" && paidRow.free_months === 1, JSON.stringify(paidRow));
+
+// Paying late does not backdate.
+const lateShop = await shopOf(await signUp("late@plans.ke", { shop_name: "Late Payer" }));
+await as(provider, () => q(`select public.admin_set_subscription($1, 'subscription', 'active', $2::date, null)`, [lateShop, ago20]));
+const r3 = await pay(lateShop, "months", 3, 3000);
+expect("3 months paid 20 days late runs from the day paid, not the old date", r3.covers_until === (await addMonthsSql(today, 3)), JSON.stringify(r3));
+
+// Outright, then maintenance.
+const ownShop = await shopOf(await signUp("own@plans.ke", { shop_name: "Bought It" }));
+const maintFirst = await refused(() => pay(ownShop, "maintenance", null, 3000));
+expect("maintenance is only for shops that bought outright", /outright/.test(maintFirst ?? ""), maintFirst);
+const ro = await pay(ownShop, "outright", null, 30000);
+expect("outright includes the first year", ro.covers_until === (await addMonthsSql(today, 12)) && ro.plan === "outright", JSON.stringify(ro));
+const monthsOnOutright = await refused(() => pay(ownShop, "months", 1, 1000));
+expect("…after which it pays maintenance, not months", /maintenance/.test(monthsOnOutright ?? ""), monthsOnOutright);
+const rm = await pay(ownShop, "maintenance", null, 3000);
+expect("a maintenance payment adds a year", rm.covers_until === (await addMonthsSql(ro.covers_until, 12)), JSON.stringify(rm));
+
+// Free (complimentary), due soon, overdue.
+await as(provider, () => q(`select public.admin_set_subscription($1, 'free', 'active', null, 'Given free')`, [lateShop]));
+expect("the provider can make any shop free", (await subOf(lateShop)).plan_code === "free");
+const dueShop = await shopOf(await signUp("due@plans.ke", { shop_name: "Due Soon" }));
+await as(provider, () => q(`select public.admin_set_subscription($1, 'subscription', 'active', $2::date, null)`, [dueShop, in3]));
+const overShop = await shopOf(await signUp("over@plans.ke", { shop_name: "Over Due" }));
+await as(provider, () => q(`select public.admin_set_subscription($1, 'subscription', 'active', $2::date, null)`, [overShop, ago1]));
+
+const bill = (await as(provider, () => q("select public.admin_billing_summary() s"))).rows[0].s;
+const monthIncome = Number(
+  (await q("select coalesce(sum(amount),0) n from public.subscription_payments where paid_on >= date_trunc('month', public.nairobi_today())")).rows[0].n,
+);
+expect(
+  "the billing summary counts trials, due soon and overdue",
+  bill.trialing === 0 && bill.due_soon === 1 && bill.overdue === 1,
+  JSON.stringify({ trialing: bill.trialing, due_soon: bill.due_soon, overdue: bill.overdue }),
+);
+expect("…this month's income", Number(bill.income_this_month) === monthIncome && monthIncome >= 52000, `${bill.income_this_month} vs ${monthIncome}`);
+expect("…shops by how they stand", bill.by_plan.subscription === 3 && bill.by_plan.outright === 1, JSON.stringify(bill.by_plan));
+expect("…dated in Kenya", bill.today === today);
+const actionsNow = (await q("select action from public.platform_audit")).rows.map((r) => r.action);
+expect("price changes are in the trail", actionsNow.includes("pricing_changed"));
 
 console.log(failures ? `\n${failures} ADMIN CHECK(S) FAILED` : "\nALL ADMIN CHECKS PASSED");
 process.exit(failures ? 1 : 0);

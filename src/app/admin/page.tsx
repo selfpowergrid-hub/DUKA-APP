@@ -4,14 +4,18 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  billingSummary,
   getSettings,
   listUsers,
   setSetting,
   changeAdminPassword,
   type AdminUser,
+  type BillingSummary,
 } from "@/lib/admin";
+import { billingState, standingName, type BillingKind } from "@/lib/billing";
+import { PricingEditor } from "@/components/admin-pricing";
 import { isMissingMigration } from "@/lib/sync";
-import { formatDay } from "@/lib/format";
+import { formatDay, money, todayInNairobi } from "@/lib/format";
 import { formatKenyaPhone, toKenyaE164, localPart } from "@/lib/phone";
 import { SectionTabs, ActionBar } from "@/components/section-tabs";
 import { PhoneInput } from "@/components/phone-input";
@@ -34,7 +38,7 @@ export default function AdminPage() {
   );
 }
 
-type Filter = "all" | "active" | "paused" | "off" | "owners" | "noshop";
+type Filter = "all" | "active" | "paused" | "off" | "owners" | "noshop" | "trial" | "due" | "overdue";
 
 function AdminScreen() {
   const params = useSearchParams();
@@ -59,6 +63,7 @@ function AdminScreen() {
         <People />
       ) : (
         <div className="flex flex-col gap-4">
+          <PricingEditor />
           <ProviderSettings />
           <ChangePassword />
         </div>
@@ -126,11 +131,22 @@ function People() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [loadedAt, setLoadedAt] = useState(0);
+  const [billing, setBilling] = useState<BillingSummary | null>(null);
+  // Where each row's shop stands on its plan: trial, due, overdue…
+  const stateOf = useCallback(
+    (u: AdminUser) => {
+      if (!u.shop_id) return null;
+      return billingState({ planCode: u.plan_code, status: u.sub_status, periodEnd: u.period_end, today: billing?.today ?? todayInNairobi() });
+    },
+    [billing],
+  );
 
   const load = useCallback(async () => {
     if (typeof navigator !== "undefined" && !navigator.onLine) return setState("offline");
     try {
-      setUsers(await listUsers());
+      const [u, b] = await Promise.all([listUsers(), billingSummary().catch(() => null)]);
+      setUsers(u);
+      setBilling(b);
       setLoadedAt(Date.now());
       setState("ready");
     } catch (err) {
@@ -162,6 +178,9 @@ function People() {
       if (filter === "off" && (u.user_active || !u.shop_id)) return false;
       if (filter === "noshop" && u.shop_id) return false;
       if (filter === "owners" && u.role !== "owner") return false;
+      if (filter === "trial" && stateOf(u)?.kind !== "trial") return false;
+      if (filter === "due" && stateOf(u)?.kind !== "due") return false;
+      if (filter === "overdue" && stateOf(u)?.kind !== "overdue") return false;
       if (!q) return true;
       return (
         (u.full_name ?? "").toLowerCase().includes(q) ||
@@ -170,7 +189,7 @@ function People() {
         (digits.length >= 3 && (u.phone ?? "").includes(digits.replace(/^0/, "")))
       );
     });
-  }, [users, search, filter]);
+  }, [users, search, filter, stateOf]);
 
   if (state === "offline") return <Notice tone="warn">The admin needs the internet. Connect and open it again.</Notice>;
   if (state === "missing")
@@ -205,7 +224,22 @@ function People() {
     ["off", "Switched off"],
     ["owners", "Owners only"],
     ["noshop", "No shop yet"],
+    ...(billing
+      ? ([
+          ["trial", "On trial"],
+          ["due", "Due soon"],
+          ["overdue", "Overdue"],
+        ] as Array<[Filter, string]>)
+      : []),
   ];
+  const billingTiles = billing
+    ? [
+        { label: "Income this month", value: money(Number(billing.income_this_month)), sub: `${billing.payments_this_month} ${billing.payments_this_month === 1 ? "payment" : "payments"} · last month ${money(Number(billing.income_last_month))}` },
+        { label: "On trial", value: String(billing.trialing), filter: "trial" as Filter },
+        { label: "Due in 7 days", value: String(billing.due_soon), filter: "due" as Filter, warn: billing.due_soon > 0 },
+        { label: "Overdue", value: String(billing.overdue), filter: "overdue" as Filter, alert: billing.overdue > 0 },
+      ]
+    : [];
 
   return (
     <>
@@ -217,6 +251,35 @@ function People() {
           </div>
         ))}
       </div>
+
+      {billingTiles.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {billingTiles.map((t) => {
+            const body = (
+              <>
+                <p className="text-sm text-muted">{t.label}</p>
+                <p className={`tabular text-2xl font-bold sm:text-3xl ${t.alert ? "text-danger" : t.warn ? "text-warn" : ""}`}>{t.value}</p>
+                {t.sub && <p className="text-xs text-muted">{t.sub}</p>}
+              </>
+            );
+            return t.filter ? (
+              <button
+                key={t.label}
+                type="button"
+                onClick={() => setFilter(filter === t.filter ? "all" : t.filter!)}
+                aria-pressed={filter === t.filter}
+                className={`rounded-2xl border bg-surface p-4 text-left shadow-sm transition-colors hover:border-brand ${filter === t.filter ? "border-brand" : "border-line"}`}
+              >
+                {body}
+              </button>
+            ) : (
+              <div key={t.label} className="col-span-2 rounded-2xl border border-line bg-surface p-4 shadow-sm lg:col-span-1">
+                {body}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <ActionBar>
         <div className="md:min-w-72 md:flex-1">
@@ -275,7 +338,9 @@ function People() {
                 <td className="px-4 py-3">
                   <StatusBadge user={u} />
                 </td>
-                <td className="px-4 py-3">{u.plan_code ?? "—"}</td>
+                <td className="px-4 py-3">
+                  <PlanCell u={u} state={stateOf(u)} />
+                </td>
                 <td className="px-4 py-3 whitespace-nowrap text-muted">
                   {u.last_sign_in_at ? formatDay(u.last_sign_in_at.slice(0, 10)) : "Never"}
                 </td>
@@ -303,11 +368,54 @@ function People() {
                 {u.shop_name ?? "No shop yet"} · {roleWord(u.role)}
                 {u.phone ? ` · ${formatKenyaPhone(u.phone)}` : ""}
               </span>
+              {u.shop_id && (
+                <span className="text-sm">
+                  <PlanCell u={u} state={stateOf(u)} inline />
+                </span>
+              )}
             </Link>
           </li>
         ))}
       </ul>
     </>
+  );
+}
+
+const KIND_TONE: Record<BillingKind, string> = {
+  free: "text-muted",
+  trial: "text-ink",
+  paid: "text-cash-dark",
+  due: "text-warn",
+  overdue: "text-danger font-semibold",
+  cancelled: "text-muted",
+  unset: "text-muted",
+};
+
+/** The plan's name and where the shop stands on it: "Biashara · Due in 3 days". */
+function PlanCell({
+  u,
+  state,
+  inline,
+}: {
+  u: AdminUser;
+  state: ReturnType<typeof billingState> | null;
+  inline?: boolean;
+}) {
+  if (!u.shop_id) return <span className="text-muted">—</span>;
+  const name = standingName(u.plan_code);
+  const line = state && state.kind !== "free" ? state.label : null;
+  if (inline)
+    return (
+      <>
+        <span className="text-muted">{name}</span>
+        {line && <span className={KIND_TONE[state!.kind]}> · {line}</span>}
+      </>
+    );
+  return (
+    <span className="flex flex-col">
+      <span>{name}</span>
+      {line && <span className={`text-xs ${KIND_TONE[state!.kind]}`}>{line}</span>}
+    </span>
   );
 }
 

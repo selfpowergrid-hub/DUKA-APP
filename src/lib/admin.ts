@@ -2,6 +2,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { adminSupabase, supabase } from "./supabase";
+import type { PayKind, Pricing, Term } from "./billing";
 
 /**
  * The provider's admin (migration 0023). Every call here is a database
@@ -57,6 +58,19 @@ export type Plan = {
   max_staff: number | null;
   max_products: number | null;
   is_active: boolean;
+  sort_order?: number;
+};
+
+/** The admin's billing picture (0027). Counts are shops; money is KES. */
+export type BillingSummary = {
+  today: string;
+  income_this_month: number;
+  payments_this_month: number;
+  income_last_month: number;
+  trialing: number;
+  due_soon: number;
+  overdue: number;
+  by_plan: Record<string, number>;
 };
 
 export type ShopDetail = {
@@ -104,6 +118,10 @@ export type ShopDetail = {
     covers_until: string | null;
     note: string | null;
     created_at: string;
+    /** From 0027: what it was for. */
+    kind?: "months" | "outright" | "maintenance" | "other" | null;
+    months?: number | null;
+    free_months?: number | null;
   }>;
   history: Array<{ action: string; at: string; detail: Record<string, unknown>; actor: string | null }>;
 };
@@ -239,6 +257,47 @@ export const setUserActive = (userId: string, active: boolean) =>
 
 export const setPassword = (userId: string, password: string) =>
   call<void>("admin_set_password", { p_user: userId, p_password: password });
+
+/** The provider's price list (0027). */
+export const getPricing = () => call<Pricing>("admin_get_pricing");
+export const savePricing = (p: Pricing) =>
+  call<void>("admin_save_pricing", {
+    p_billing_on: p.billing_on,
+    p_price_monthly: p.price_monthly,
+    p_free_months_6: p.free_months_6,
+    p_free_months_12: p.free_months_12,
+    p_price_outright: p.price_outright,
+    p_maintenance_yearly: p.maintenance_yearly,
+    p_trial_days: p.trial_days,
+    p_grace_days: p.grace_days,
+  });
+export const billingSummary = () => call<BillingSummary>("admin_billing_summary");
+
+/**
+ * A payment for 1/3/6/12 months, outright, or maintenance. The DATABASE works
+ * out the new paid-up date (and refuses what does not fit the shop) — the
+ * amount is what was paid, which need not be the list price.
+ */
+export const takePayment = (args: {
+  shopId: string;
+  kind: PayKind;
+  months: Term | null;
+  amount: number;
+  method: "mpesa" | "cash" | "bank" | "other";
+  reference: string | null;
+  paidOn: string;
+  note: string | null;
+}) =>
+  call<{ id: string; covers_until: string; free_months: number; plan: string }>("admin_take_payment", {
+    p_shop: args.shopId,
+    p_kind: args.kind,
+    p_months: args.months,
+    p_amount: args.amount,
+    p_method: args.method,
+    p_reference: args.reference,
+    p_paid_on: args.paidOn,
+    p_note: args.note,
+  });
 
 /** What a deleted client had in it — kept in the admin's trail (0026). */
 export type DeletedShop = {
