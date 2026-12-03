@@ -18,7 +18,18 @@ import type { Customer, Refund, Sale, SaleItem, Staff } from "./types";
  *
  * Money is added up in whole cents, so a long list cannot drift by a shilling
  * through floating-point error.
+ *
+ * FILTERS narrow it to one way of paying and/or one person who served. A
+ * filtered refund follows its SALE: a refund of Kamau's M-Pesa sale comes off
+ * Kamau's and M-Pesa's figures, whoever handed the money back. So the cash,
+ * M-Pesa and credit reports add up to the overall one, and so do the cashiers.
  */
+
+export type PayFilter = "all" | "cash" | "mpesa" | "credit";
+/** `by` is a staff user id, or "all". */
+export type SalesFilter = { pay: PayFilter; by: string };
+export const NO_FILTER: SalesFilter = { pay: "all", by: "all" };
+export const isFiltered = (f: SalesFilter) => f.pay !== "all" || f.by !== "all";
 
 export type SaleRow = {
   sale: Sale;
@@ -38,13 +49,26 @@ export type Totals = { count: number; cash: number; mpesa: number; credit: numbe
 export type DayRow = Totals & { date: string; sales: SaleRow[] };
 
 export type SalesList = {
+  filter: SalesFilter;
   days: DayRow[];
   totals: Totals;
-  /** Refunds MADE in the period (whichever day their sale was). */
+  /** Refunds MADE in the period (whichever day their sale was), of the sales the filter keeps. */
   refunds: { count: number; amount: number; cash: number; credit: number };
+  /**
+   * Filtered only: refunds made in the period whose sale is not on this phone,
+   * so they cannot be put under a cashier or way of paying. They are in the
+   * overall report; the page says so rather than drop them silently.
+   */
+  unmatched: { count: number; amount: number };
   /** Total sales less refunds made in the period. */
   net: number;
+  /** Who served the listed sales, most first. */
+  byCashier: { id: string; name: string; count: number; total: number }[];
+  /** Everyone who can be picked in the "Served by" filter. */
+  cashiers: { id: string; name: string }[];
 };
+
+const UNKNOWN = "Removed staff";
 
 const cents = (n: number) => Math.round(Number(n) * 100);
 const fromCents = (c: number) => c / 100;
@@ -76,10 +100,17 @@ export function buildSalesList(input: {
   refunds: Refund[];
   staff: Staff[];
   customers: Customer[];
+  filter?: SalesFilter;
 }): SalesList {
   const { period, items, refunds, staff, customers } = input;
+  const filter = input.filter ?? NO_FILTER;
+  const keep = (s: Sale) =>
+    (filter.pay === "all" || s.payment_method === filter.pay) && (filter.by === "all" || s.user_id === filter.by);
   const inPeriod = new Set(period.dates);
-  const sales = input.sales.filter((s) => inPeriod.has(s.business_date));
+  // `input.sales` may also hold sales from before the period, refunded in it.
+  const saleById = new Map(input.sales.map((s) => [s.id, s]));
+  const periodSales = input.sales.filter((s) => inPeriod.has(s.business_date));
+  const sales = periodSales.filter(keep);
 
   const itemsBySale = new Map<string, SaleItem[]>();
   for (const i of items) {
@@ -89,6 +120,7 @@ export function buildSalesList(input: {
   }
   const refundOf = new Map(refunds.map((r) => [r.sale_id, r]));
   const nameOf = new Map(staff.map((s) => [s.id, s.full_name]));
+  const cashierName = (id: string) => nameOf.get(id) ?? UNKNOWN;
   const customerOf = new Map(customers.map((c) => [c.id, c.name]));
 
   const byDay = new Map<string, Sale[]>();
@@ -140,10 +172,39 @@ export function buildSalesList(input: {
     };
   });
 
-  const made = refunds.filter((r) => inPeriod.has(r.business_date));
+  const madeAll = refunds.filter((r) => inPeriod.has(r.business_date));
+  const filtered = isFiltered(filter);
+  const lost = filtered ? madeAll.filter((r) => !saleById.has(r.sale_id)) : [];
+  const made = filtered
+    ? madeAll.filter((r) => {
+        const s = saleById.get(r.sale_id);
+        return s ? keep(s) : false;
+      })
+    : madeAll;
   const refundCents = made.reduce((t, r) => t + cents(r.amount), 0);
   const totalCents = grand.cash + grand.mpesa + grand.credit;
+
+  const perCashier = new Map<string, { count: number; cents: number }>();
+  for (const s of sales) {
+    const c = perCashier.get(s.user_id) ?? { count: 0, cents: 0 };
+    c.count++;
+    c.cents += cents(s.total);
+    perCashier.set(s.user_id, c);
+  }
+  const byCashier = [...perCashier.entries()]
+    .map(([id, c]) => ({ id, name: cashierName(id), count: c.count, total: fromCents(c.cents) }))
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+
+  // Everyone on the staff list, plus anyone who sold in the period and has
+  // since been removed — and the one picked, even if they sold nothing here.
+  const ids = new Set([...staff.map((s) => s.id), ...periodSales.map((s) => s.user_id)]);
+  if (filter.by !== "all") ids.add(filter.by);
+  const cashiers = [...ids]
+    .map((id) => ({ id, name: cashierName(id) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
   return {
+    filter,
     days,
     totals: {
       count: grand.count,
@@ -158,12 +219,15 @@ export function buildSalesList(input: {
       cash: fromCents(made.filter((r) => r.settled_as === "cash").reduce((t, r) => t + cents(r.amount), 0)),
       credit: fromCents(made.filter((r) => r.settled_as === "credit").reduce((t, r) => t + cents(r.amount), 0)),
     },
+    unmatched: { count: lost.length, amount: fromCents(lost.reduce((t, r) => t + cents(r.amount), 0)) },
     net: fromCents(totalCents - refundCents),
+    byCashier,
+    cashiers,
   };
 }
 
 /** The list, from what is on this phone (useHistory fetches older days first). */
-export async function salesList(period: Period): Promise<SalesList> {
+export async function salesList(period: Period, filter: SalesFilter = NO_FILTER): Promise<SalesList> {
   const sales = await db.sales.where("business_date").between(period.from, period.to, true, true).toArray();
   const ids = sales.map((s) => s.id);
   const [items, refundsOfSales, refundsMade, staff, customers] = await Promise.all([
@@ -175,7 +239,22 @@ export async function salesList(period: Period): Promise<SalesList> {
   ]);
   const refunds = new Map<string, Refund>();
   for (const r of [...refundsOfSales, ...refundsMade]) refunds.set(r.id, r);
-  return buildSalesList({ period, sales, items, refunds: [...refunds.values()], staff, customers });
+  // A refund made in the period for an EARLIER sale: fetch that sale too, so a
+  // filtered report can tell whose and which kind of sale it was.
+  const known = new Set(ids);
+  const earlierIds = [...new Set(refundsMade.map((r) => r.sale_id).filter((sid) => !known.has(sid)))];
+  const earlier = earlierIds.length
+    ? (await db.sales.bulkGet(earlierIds)).filter((s): s is Sale => !!s)
+    : [];
+  return buildSalesList({
+    period,
+    sales: [...sales, ...earlier],
+    items,
+    refunds: [...refunds.values()],
+    staff,
+    customers,
+    filter,
+  });
 }
 
 /**

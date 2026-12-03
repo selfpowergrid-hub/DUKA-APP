@@ -1,15 +1,23 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
-import { periodDescription, periodQuery } from "@/lib/reports";
+import { periodDescription, periodQuery, type Period } from "@/lib/reports";
 import { useHistory, usePeriod } from "@/hooks/use-period";
 import { HistoryNotice, PeriodPicker } from "@/components/period-picker";
-import { salesList, type DayRow, type SalesList } from "@/lib/sales-report";
+import {
+  isFiltered,
+  salesList,
+  type DayRow,
+  type PayFilter,
+  type SalesFilter,
+  type SalesList,
+} from "@/lib/sales-report";
 import { useRequireOwner } from "@/components/require-owner";
 import { ReportHeader } from "@/components/report-header";
 import { ReportTabs } from "@/components/report-tabs";
-import { Button } from "@/components/ui";
+import { Button, Select } from "@/components/ui";
 import { formatDay, money } from "@/lib/format";
 
 /**
@@ -26,6 +34,56 @@ function formatterFor(report: SalesList): Fmt {
   return (n) => `${n < 0 ? "-" : ""}KES ${f.format(Math.abs(n))}`;
 }
 
+const PAY: [PayFilter, string][] = [
+  ["all", "All"],
+  ["cash", "Cash"],
+  ["mpesa", "M-Pesa"],
+  ["credit", "Credit"],
+];
+const PAY_WORD: Record<PayFilter, string> = { all: "", cash: "cash", mpesa: "M-Pesa", credit: "credit" };
+
+/**
+ * The filters live in the URL beside the period, so a refresh, the back
+ * button and a shared link keep them — and changing the period keeps them.
+ */
+function useSalesFilter(period: Period): [SalesFilter, (f: SalesFilter) => void, (p: Period) => void] {
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const pay = params.get("pay");
+  const filter: SalesFilter = {
+    pay: pay === "cash" || pay === "mpesa" || pay === "credit" ? pay : "all",
+    by: params.get("by") || "all",
+  };
+  const go = (p: Period, f: SalesFilter) => {
+    const q = new URLSearchParams(periodQuery(p));
+    if (f.pay !== "all") q.set("pay", f.pay);
+    if (f.by !== "all") q.set("by", f.by);
+    router.replace(`${pathname}?${q.toString()}`, { scroll: false });
+  };
+  return [filter, (f) => go(period, f), (p) => go(p, filter)];
+}
+
+/** "Cash sales only · Served by Kamau" — on the page, so a printout says what it is. */
+const servedBy = (report: SalesList) =>
+  report.cashiers.find((c) => c.id === report.filter.by)?.name ?? "removed staff";
+
+function filterNote(report: SalesList): string | undefined {
+  const { pay, by } = report.filter;
+  const parts: string[] = [];
+  if (pay !== "all") parts.push(`${PAY_WORD[pay][0].toUpperCase()}${PAY_WORD[pay].slice(1)} sales only`);
+  if (by !== "all") parts.push(`Served by ${servedBy(report)}`);
+  return parts.length ? parts.join(" · ") : undefined;
+}
+
+/** "No cash sales by Kamau in this period." */
+function emptyMessage(report: SalesList): string {
+  const { pay, by } = report.filter;
+  const word = PAY_WORD[pay] ? `${PAY_WORD[pay]} ` : "";
+  const who = by !== "all" ? ` by ${servedBy(report)}` : "";
+  return `No ${word}sales${who} in this period.`;
+}
+
 /**
  * Sales: every sale in the period, day by day, with the totals at the
  * bottom — on screen and on paper. Or one line per day ("Day by day").
@@ -35,10 +93,14 @@ function formatterFor(report: SalesList): Fmt {
  */
 function SalesReportScreen() {
   const allowed = useRequireOwner();
-  const [period, setPeriod] = usePeriod("day");
+  const [period] = usePeriod("day");
+  const [filter, setFilter, setPeriod] = useSalesFilter(period);
   // Reaching past the days this phone keeps fetches the rest; never a partial total.
   const history = useHistory(period);
-  const report = useLiveQuery(() => salesList(period), [period.kind, period.from, period.to]);
+  const report = useLiveQuery(
+    () => salesList(period, filter),
+    [period.kind, period.from, period.to, filter.pay, filter.by],
+  );
   const [view, setView] = useState<"sales" | "days">("sales");
 
   if (!allowed) return null;
@@ -49,7 +111,11 @@ function SalesReportScreen() {
       <ReportHeader
         title="Sales"
         period={periodDescription(period)}
-        note={view === "days" ? "Totals per day" : undefined}
+        note={
+          [report ? filterNote(report) : undefined, view === "days" && multiDay ? "Totals per day" : undefined]
+            .filter(Boolean)
+            .join(" · ") || undefined
+        }
       />
       {/* "All time" stays on this report: the other reports are not built for years. */}
       <ReportTabs current="sales" q={period.kind === "all" ? undefined : periodQuery(period)} />
@@ -61,6 +127,35 @@ function SalesReportScreen() {
         <div className="p-4 text-muted">Loading…</div>
       ) : (
         <>
+          <div className="no-print flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Paid by">
+              {PAY.map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={filter.pay === key}
+                  onClick={() => setFilter({ ...filter, pay: key })}
+                  className={`min-h-11 rounded-full border px-4 text-sm font-semibold transition-colors ${
+                    filter.pay === key ? "border-brand bg-brand text-white" : "border-line bg-surface text-ink hover:border-brand"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center gap-2 text-sm font-semibold sm:w-72">
+              <span className="shrink-0 text-muted">Served by</span>
+              <Select value={filter.by} onChange={(e) => setFilter({ ...filter, by: e.target.value })}>
+                <option value="all">Everyone</option>
+                {report.cashiers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          </div>
+
           {multiDay && (
             <div className="no-print flex gap-2" role="group" aria-label="How to list the sales">
               {(
@@ -86,10 +181,10 @@ function SalesReportScreen() {
 
           {report.totals.count === 0 && report.refunds.count === 0 ? (
             <div className="rounded-2xl border border-dashed border-line p-8 text-center text-muted">
-              No sales in this period.
+              {emptyMessage(report)}
             </div>
           ) : view === "days" && multiDay ? (
-            <DaysTable days={report.days} fmt={formatterFor(report)} />
+            <DaysTable days={report.days} fmt={formatterFor(report)} methods={filter.pay === "all"} />
           ) : (
             <SalesTable days={report.days} multiDay={multiDay} fmt={formatterFor(report)} />
           )}
@@ -174,7 +269,7 @@ function SalesTable({ days, multiDay, fmt }: { days: DayRow[]; multiDay: boolean
 }
 
 /** One line per day: how many sales and how they were paid. */
-function DaysTable({ days, fmt }: { days: DayRow[]; fmt: Fmt }) {
+function DaysTable({ days, fmt, methods }: { days: DayRow[]; fmt: Fmt; methods: boolean }) {
   return (
     <div className="print-plain overflow-hidden rounded-2xl border border-line bg-surface shadow-sm">
       <table className="w-full text-left text-sm print:text-xs">
@@ -182,9 +277,13 @@ function DaysTable({ days, fmt }: { days: DayRow[]; fmt: Fmt }) {
           <tr>
             <th className="px-3 py-2">Day</th>
             <th className="px-3 py-2 text-right">Sales</th>
-            <th className="hidden px-3 py-2 text-right sm:table-cell print:table-cell">Cash</th>
-            <th className="hidden px-3 py-2 text-right sm:table-cell print:table-cell">M-Pesa</th>
-            <th className="hidden px-3 py-2 text-right sm:table-cell print:table-cell">Credit</th>
+            {methods && (
+              <>
+                <th className="hidden px-3 py-2 text-right sm:table-cell print:table-cell">Cash</th>
+                <th className="hidden px-3 py-2 text-right sm:table-cell print:table-cell">M-Pesa</th>
+                <th className="hidden px-3 py-2 text-right sm:table-cell print:table-cell">Credit</th>
+              </>
+            )}
             <th className="px-3 py-2 text-right">Total</th>
           </tr>
         </thead>
@@ -193,9 +292,13 @@ function DaysTable({ days, fmt }: { days: DayRow[]; fmt: Fmt }) {
             <tr key={d.date} className={`break-inside-avoid ${d.count === 0 ? "text-muted" : ""}`}>
               <td className="px-3 py-2 whitespace-nowrap">{formatDay(d.date)}</td>
               <td className="tabular px-3 py-2 text-right">{d.count}</td>
-              <td className="tabular hidden px-3 py-2 text-right sm:table-cell print:table-cell">{fmt(d.cash)}</td>
-              <td className="tabular hidden px-3 py-2 text-right sm:table-cell print:table-cell">{fmt(d.mpesa)}</td>
-              <td className="tabular hidden px-3 py-2 text-right sm:table-cell print:table-cell">{fmt(d.credit)}</td>
+              {methods && (
+                <>
+                  <td className="tabular hidden px-3 py-2 text-right sm:table-cell print:table-cell">{fmt(d.cash)}</td>
+                  <td className="tabular hidden px-3 py-2 text-right sm:table-cell print:table-cell">{fmt(d.mpesa)}</td>
+                  <td className="tabular hidden px-3 py-2 text-right sm:table-cell print:table-cell">{fmt(d.credit)}</td>
+                </>
+              )}
               <td className="tabular px-3 py-2 text-right font-semibold whitespace-nowrap">{fmt(d.total)}</td>
             </tr>
           ))}
@@ -209,19 +312,30 @@ function DaysTable({ days, fmt }: { days: DayRow[]; fmt: Fmt }) {
 function TotalsBox({ report, fmt }: { report: SalesList; fmt: Fmt }) {
   const t = report.totals;
   const r = report.refunds;
+  const { pay, by } = report.filter;
+  const word = PAY_WORD[pay];
   return (
     <div className="print-plain rounded-2xl border-2 border-ink/20 bg-surface p-4 shadow-sm break-inside-avoid print:border-black">
       <h2 className="text-lg font-bold">Totals</h2>
       <dl className="mt-2 flex flex-col divide-y divide-line">
         <Line label="Number of sales" value={String(t.count)} />
-        <Line label="Cash" value={fmt(t.cash)} />
-        <Line label="M-Pesa" value={fmt(t.mpesa)} />
-        <Line label="On credit" value={fmt(t.credit)} hint="Goods sold, not yet paid for." />
-        <Line label="Total sales" value={fmt(t.total)} strong />
+        {pay === "all" && (
+          <>
+            <Line label="Cash" value={fmt(t.cash)} />
+            <Line label="M-Pesa" value={fmt(t.mpesa)} />
+            <Line label="On credit" value={fmt(t.credit)} hint="Goods sold, not yet paid for." />
+          </>
+        )}
+        <Line
+          label={word ? `Total ${word} sales` : "Total sales"}
+          value={fmt(t.total)}
+          strong
+          hint={pay === "credit" ? "Goods sold, not yet paid for." : undefined}
+        />
         {r.count > 0 && (
           <>
             <Line
-              label={`Less refunds made in this period (${r.count})`}
+              label={`Less refunds ${isFiltered(report.filter) ? "of these sales " : ""}made in this period (${r.count})`}
               value={`−${fmt(r.amount)}`}
               hint={
                 r.credit > 0
@@ -229,10 +343,31 @@ function TotalsBox({ report, fmt }: { report: SalesList; fmt: Fmt }) {
                   : "Handed back in cash."
               }
             />
-            <Line label="Net sales" value={fmt(report.net)} strong />
+            <Line label={word ? `Net ${word} sales` : "Net sales"} value={fmt(report.net)} strong />
           </>
         )}
       </dl>
+      {report.unmatched.count > 0 && (
+        <p className="mt-2 text-xs text-muted print:text-black">
+          {report.unmatched.count === 1 ? "1 refund" : `${report.unmatched.count} refunds`} made in this period (
+          {fmt(report.unmatched.amount)}) {report.unmatched.count === 1 ? "is" : "are"} for a sale no longer on this phone,
+          so {report.unmatched.count === 1 ? "it" : "they"} can only be counted in the overall report.
+        </p>
+      )}
+      {by === "all" && report.byCashier.length > 1 && (
+        <>
+          <h3 className="mt-4 text-sm font-bold tracking-wider text-muted uppercase print:text-black">Served by</h3>
+          <dl className="mt-1 flex flex-col divide-y divide-line">
+            {report.byCashier.map((c) => (
+              <Line
+                key={c.id}
+                label={`${c.name} (${c.count} ${c.count === 1 ? "sale" : "sales"})`}
+                value={fmt(c.total)}
+              />
+            ))}
+          </dl>
+        </>
+      )}
     </div>
   );
 }

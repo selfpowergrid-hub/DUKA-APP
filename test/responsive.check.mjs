@@ -82,6 +82,7 @@ const PRODUCTS = NAMES.map(([name, unit, buy, sell, qty, low], i) => ({
 // A day's trade so Closing has something real to show.
 const today = new Date();
 const bd = new Date(today.getTime() + 3 * 3600 * 1000).toISOString().slice(0, 10);
+const KAMAU_ID = "00000000-0000-4000-8000-000000000002";
 const SALES = [
   { total: 520, payment_method: "cash", amount_tendered: 600, mpesa_code: null },
   { total: 340, payment_method: "cash", amount_tendered: 500, mpesa_code: null },
@@ -92,7 +93,8 @@ const SALES = [
   ...s,
   id: `00000000-0000-4000-8000-${String(i + 200).padStart(12, "0")}`,
   shop_id: SESSION.shop_id,
-  user_id: SESSION.user_id,
+  // Two people served, so the Sales report's "Served by" filter and breakdown are laid out too.
+  user_id: i % 2 ? KAMAU_ID : SESSION.user_id,
   business_date: bd,
   created_at: new Date(today.getTime() - (5 - i) * 3600 * 1000).toISOString(),
   synced_at: i < 3 ? now : null,
@@ -125,6 +127,7 @@ const SALE_ITEMS = SALES.flatMap((s, i) => {
 
 const STAFF = [
   { id: SESSION.user_id, shop_id: SESSION.shop_id, role: "owner", full_name: "Njeri" },
+  { id: KAMAU_ID, shop_id: SESSION.shop_id, role: "attendant", full_name: "Kamau" },
 ];
 
 // Sales the server noted (0018), so the owner's "Sales to check" panel on
@@ -562,6 +565,8 @@ for (const vp of VIEWPORTS) {
     `/suppliers/credit?supplier=${SUPPLIERS[0].id}&purchase=${PURCHASE_ID}`,
     "/reports/sales",
     "/reports/sales?period=month",
+    // Filtered: one way of paying, one person — the heading must say so in print.
+    `/reports/sales?pay=mpesa&by=${KAMAU_ID}`,
     "/reports/purchases",
     "/reports/suppliers",
     "/settings",
@@ -638,9 +643,10 @@ for (const vp of VIEWPORTS) {
     }
 
     // The Sales report as it prints: letterhead, table, totals at the bottom.
-    if (route === "/reports/sales" && vp.name === "desktop") {
+    if (route.startsWith("/reports/sales") && !route.includes("month") && vp.name === "desktop") {
       await page.emulateMedia({ media: "print" });
-      await page.screenshot({ path: `${OUT}/${vp.name}_sales_print.png`, fullPage: true });
+      const name = route.includes("pay=") ? "sales_filtered_print" : "sales_print";
+      await page.screenshot({ path: `${OUT}/${vp.name}_${name}.png`, fullPage: true });
       await page.emulateMedia({ media: "screen" });
     }
 
