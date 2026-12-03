@@ -13,6 +13,7 @@ import {
 import { formatDay, todayInNairobi } from "@/lib/format";
 import { firstSaleDate } from "@/lib/sales-report";
 import { Button, FIELD, Notice } from "@/components/ui";
+import { SegmentBar } from "@/components/section-tabs";
 import type { HistoryStatus } from "@/hooks/use-period";
 
 /**
@@ -80,57 +81,32 @@ export function PeriodPicker({
 
   return (
     <div className="no-print mb-4 flex flex-col gap-3">
-      {/* One scrolling row on a phone, so the choices never push the report
-          off the screen; wrapped on anything wider. */}
-      <div
-        className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 [&>button]:shrink-0 [&>button]:whitespace-nowrap"
-        role="group"
-        aria-label="Report period"
-      >
-        {presets.map((p) => (
-          <button
-            key={p.key}
-            type="button"
-            aria-pressed={active === p.key}
-            onClick={() => {
+      {/* One clean bar, like the report tabs above it: a single row that
+          scrolls sideways on a phone rather than wrapping into a block. */}
+      <SegmentBar
+        label="Report period"
+        items={[
+          ...presets.map((p) => ({
+            key: p.key,
+            label: p.label,
+            active: active === p.key,
+            onSelect: () => {
               setError(null);
               onChange(p.make());
-            }}
-            className={`min-h-12 rounded-full border px-4 text-sm font-semibold shadow-sm transition-colors ${
-              active === p.key
-                ? "border-brand bg-brand text-white"
-                : "border-line bg-surface text-ink hover:border-brand"
-            }`}
-          >
-            {p.label}
-          </button>
-        ))}
-        {allowAll && (
-          <button
-            type="button"
-            aria-pressed={active === "all"}
-            onClick={chooseAll}
-            disabled={finding}
-            className={`min-h-12 rounded-full border px-4 text-sm font-semibold shadow-sm transition-colors ${
-              active === "all"
-                ? "border-brand bg-brand text-white"
-                : "border-line bg-surface text-ink hover:border-brand"
-            }`}
-          >
-            {finding ? "Finding…" : "All time"}
-          </button>
-        )}
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-          className={`min-h-12 rounded-full border px-4 text-sm font-semibold shadow-sm transition-colors ${
-            !active ? "border-brand bg-brand-soft text-brand-dark" : "border-line bg-surface text-ink hover:border-brand"
-          }`}
-        >
-          {open ? "Hide dates" : "Choose dates…"}
-        </button>
-      </div>
+            },
+          })),
+          ...(allowAll
+            ? [{ key: "all", label: finding ? "Finding…" : "All time", active: active === "all", onSelect: chooseAll, disabled: finding }]
+            : []),
+          {
+            key: "dates",
+            label: open ? "Hide dates" : "Choose dates…",
+            // A month or dates of your own are the choice in force.
+            active: !active,
+            onSelect: () => setOpen((v) => !v),
+          },
+        ]}
+      />
 
       {open && (
         <div className="grid gap-3 rounded-2xl border border-line bg-surface p-4 shadow-sm md:grid-cols-[1fr_2fr]">

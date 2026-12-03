@@ -26,13 +26,25 @@ export type SectionTab = {
   count?: number;
   /** The count means something is wrong (stuck work, stock running out). */
   alert?: boolean;
+  disabled?: boolean;
 };
 
-export function SectionTabs({ tabs, label }: { tabs: SectionTab[]; label: string }) {
+export function SectionTabs({
+  tabs,
+  label,
+  choices = false,
+  className = "mb-4",
+}: {
+  tabs: SectionTab[];
+  label: string;
+  /** A row of choices on the page (see SegmentBar), not a way to other pages. */
+  choices?: boolean;
+  className?: string;
+}) {
   // On a phone the row scrolls sideways, and the tab you are on can start off
   // the edge ("Profit & loss" is fourth). Centre it — moving only the row,
   // never the page.
-  const row = useRef<HTMLElement>(null);
+  const row = useRef<HTMLElement | null>(null);
   const activeKey = tabs.find((t) => t.active)?.key;
   useEffect(() => {
     const nav = row.current;
@@ -41,9 +53,19 @@ export function SectionTabs({ tabs, label }: { tabs: SectionTab[]; label: string
     nav.scrollLeft = el.offsetLeft - nav.clientWidth / 2 + el.offsetWidth / 2;
   }, [activeKey]);
 
+  const Row = choices ? "div" : "nav";
   return (
-    <nav ref={row} aria-label={label} className="no-print relative -mx-4 mb-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
-      <ul className="inline-flex min-w-max gap-1 rounded-full border border-line bg-surface p-1 shadow-sm">
+    <Row
+      ref={(el: HTMLElement | null) => {
+        row.current = el;
+      }}
+      aria-label={label}
+      role={choices ? "group" : undefined}
+      className={`no-print relative -mx-4 max-w-[calc(100%+2rem)] overflow-x-auto px-4 pb-1 sm:mx-0 sm:max-w-full sm:px-0 ${className}`}
+    >
+      {/* Size and weight on the row too: globals.css gives buttons "font: inherit",
+          which outranks a class on the button itself — links and buttons must match. */}
+      <ul className="inline-flex min-w-max gap-1 rounded-full border border-line bg-surface p-1 text-sm font-semibold shadow-sm">
         {tabs.map((t) => {
           const cls = `flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors duration-200 ${
             t.active ? "bg-frame text-on-frame shadow-sm" : "text-muted hover:bg-panel hover:text-ink"
@@ -73,7 +95,13 @@ export function SectionTabs({ tabs, label }: { tabs: SectionTab[]; label: string
                   {inner}
                 </Link>
               ) : (
-                <button type="button" aria-pressed={t.active} onClick={t.onSelect} className={cls}>
+                <button
+                  type="button"
+                  aria-pressed={t.active}
+                  onClick={t.onSelect}
+                  disabled={t.disabled}
+                  className={`${cls} disabled:opacity-50`}
+                >
                   {inner}
                 </button>
               )}
@@ -81,8 +109,25 @@ export function SectionTabs({ tabs, label }: { tabs: SectionTab[]; label: string
           );
         })}
       </ul>
-    </nav>
+    </Row>
   );
+}
+
+/**
+ * The same bar for choices made ON the page — the report period, cash or
+ * M-Pesa, each sale or day by day — so every row of a report reads as one
+ * clean line, the way the tabs above it do.
+ */
+export function SegmentBar({
+  items,
+  label,
+  className = "",
+}: {
+  items: Array<Omit<SectionTab, "href">>;
+  label: string;
+  className?: string;
+}) {
+  return <SectionTabs tabs={items} label={label} choices className={className} />;
 }
 
 /**

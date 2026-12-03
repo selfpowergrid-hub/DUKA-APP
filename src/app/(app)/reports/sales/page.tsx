@@ -17,6 +17,7 @@ import {
 import { useRequireOwner } from "@/components/require-owner";
 import { ReportHeader } from "@/components/report-header";
 import { ReportTabs } from "@/components/report-tabs";
+import { SegmentBar } from "@/components/section-tabs";
 import { Button, Select } from "@/components/ui";
 import { formatDay, money } from "@/lib/format";
 
@@ -127,23 +128,28 @@ function SalesReportScreen() {
         <div className="p-4 text-muted">Loading…</div>
       ) : (
         <>
-          <div className="no-print flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Paid by">
-              {PAY.map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={filter.pay === key}
-                  onClick={() => setFilter({ ...filter, pay: key })}
-                  className={`min-h-11 rounded-full border px-4 text-sm font-semibold transition-colors ${
-                    filter.pay === key ? "border-brand bg-brand text-white" : "border-line bg-surface text-ink hover:border-brand"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <label className="flex items-center gap-2 text-sm font-semibold sm:w-72">
+          {/* Bars like the tabs above: how it was paid, and (over several days)
+              each sale or one line a day. Who served sits at the end. */}
+          <div className="no-print flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
+            <SegmentBar
+              label="Paid by"
+              items={PAY.map(([key, label]) => ({
+                key,
+                label,
+                active: filter.pay === key,
+                onSelect: () => setFilter({ ...filter, pay: key }),
+              }))}
+            />
+            {multiDay && (
+              <SegmentBar
+                label="How to list the sales"
+                items={[
+                  { key: "sales", label: "Each sale", active: view === "sales", onSelect: () => setView("sales") },
+                  { key: "days", label: "Day by day", active: view === "days", onSelect: () => setView("days") },
+                ]}
+              />
+            )}
+            <label className="flex items-center gap-2 text-sm font-semibold sm:w-80 lg:ml-auto lg:w-72">
               <span className="shrink-0 text-muted">Served by</span>
               <Select value={filter.by} onChange={(e) => setFilter({ ...filter, by: e.target.value })}>
                 <option value="all">Everyone</option>
@@ -155,29 +161,6 @@ function SalesReportScreen() {
               </Select>
             </label>
           </div>
-
-          {multiDay && (
-            <div className="no-print flex gap-2" role="group" aria-label="How to list the sales">
-              {(
-                [
-                  ["sales", "Each sale"],
-                  ["days", "Day by day"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={view === key}
-                  onClick={() => setView(key)}
-                  className={`min-h-11 rounded-full border px-4 text-sm font-semibold transition-colors ${
-                    view === key ? "border-brand bg-brand text-white" : "border-line bg-surface text-ink hover:border-brand"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
 
           {report.totals.count === 0 && report.refunds.count === 0 ? (
             <div className="rounded-2xl border border-dashed border-line p-8 text-center text-muted">
