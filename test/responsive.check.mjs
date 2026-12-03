@@ -560,6 +560,8 @@ for (const vp of VIEWPORTS) {
     `/suppliers/view?id=${SUPPLIERS[0].id}`,
     `/purchases/new?supplier=${SUPPLIERS[0].id}`,
     `/suppliers/credit?supplier=${SUPPLIERS[0].id}&purchase=${PURCHASE_ID}`,
+    "/reports/sales",
+    "/reports/sales?period=month",
     "/reports/purchases",
     "/reports/suppliers",
     "/settings",
@@ -632,6 +634,22 @@ for (const vp of VIEWPORTS) {
       if (await chase.count()) {
         await chase.first().click();
         await page.waitForTimeout(400);
+      }
+    }
+
+    // The Sales report as it prints: letterhead, table, totals at the bottom.
+    if (route === "/reports/sales" && vp.name === "desktop") {
+      await page.emulateMedia({ media: "print" });
+      await page.screenshot({ path: `${OUT}/${vp.name}_sales_print.png`, fullPage: true });
+      await page.emulateMedia({ media: "screen" });
+    }
+
+    // The Sales report's other view: one line per day, the widest table.
+    if (route === "/reports/sales?period=month") {
+      const days = page.getByRole("button", { name: "Day by day" });
+      if (await days.count()) {
+        await days.click();
+        await page.waitForTimeout(300);
       }
     }
 

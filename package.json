@@ -20,6 +20,7 @@
     "test:phone": "tsx test/phone.test.ts",
     "test:billing": "tsx test/billing.test.ts",
     "test:mpesa": "tsx test/mpesa.test.ts",
+    "test:sales": "tsx test/sales-report.test.ts",
     "test:history": "tsx test/history.test.ts",
     "test:responsive": "node test/responsive.check.mjs",
     "test:contrast": "node test/contrast.check.mjs",
@@ -30,7 +31,7 @@
     "test:live-attack": "node test/live-attack.check.mjs",
     "test:help": "node test/help-and-letterhead.test.mjs",
     "test:repair-0003b": "node test/repair-0003b.test.mjs",
-    "test": "npm run test:help && npm run test:schema && npm run test:repair-0003b && npm run test:tenancy && npm run test:security && npm run test:admin && npm run test:migration-check && npm run test:offline && npm run test:pull && npm run test:suppliers && npm run test:push && npm run test:periods && npm run test:phone && npm run test:billing && npm run test:mpesa && npm run test:history && npm run test:contrast",
+    "test": "npm run test:help && npm run test:schema && npm run test:repair-0003b && npm run test:tenancy && npm run test:security && npm run test:admin && npm run test:migration-check && npm run test:offline && npm run test:pull && npm run test:suppliers && npm run test:push && npm run test:periods && npm run test:phone && npm run test:billing && npm run test:mpesa && npm run test:sales && npm run test:history && npm run test:contrast",
     "verify": "npm run lint && npm run typecheck && npm run test && npm run build",
     "prepare:sw": "node scripts/build-sw.mjs"
   },

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  allTime,
   buildPeriod,
   calendarMonth,
   MAX_RANGE_DAYS,
@@ -10,6 +11,7 @@ import {
   type Period,
 } from "@/lib/reports";
 import { formatDay, todayInNairobi } from "@/lib/format";
+import { firstSaleDate } from "@/lib/sales-report";
 import { Button, FIELD, Notice } from "@/components/ui";
 import type { HistoryStatus } from "@/hooks/use-period";
 
@@ -23,9 +25,12 @@ import type { HistoryStatus } from "@/hooks/use-period";
 export function PeriodPicker({
   period,
   onChange,
+  allowAll = false,
 }: {
   period: Period;
   onChange: (p: Period) => void;
+  /** Offer "All time" (the Sales report): from the shop's first sale to today. */
+  allowAll?: boolean;
 }) {
   const today = todayInNairobi();
   const thisMonth = today.slice(0, 7);
@@ -40,7 +45,22 @@ export function PeriodPicker({
     { key: "last_month", label: "Last month", make: () => calendarMonth(lastMonth) },
   ];
   const same = (a: Period, b: Period) => a.kind === b.kind && a.from === b.from && a.to === b.to;
-  const active = presets.find((p) => same(p.make(), period))?.key;
+  const active = period.kind === "all" ? "all" : presets.find((p) => same(p.make(), period))?.key;
+  const [finding, setFinding] = useState(false);
+
+  async function chooseAll() {
+    setError(null);
+    setFinding(true);
+    try {
+      const first = await firstSaleDate();
+      onChange(allTime(first ?? today, today));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not find your first sale.");
+      setOpen(true);
+    } finally {
+      setFinding(false);
+    }
+  }
 
   const [open, setOpen] = useState(!active);
   const [month, setMonth] = useState(period.kind === "calendar_month" ? period.from.slice(0, 7) : "");
@@ -85,6 +105,21 @@ export function PeriodPicker({
             {p.label}
           </button>
         ))}
+        {allowAll && (
+          <button
+            type="button"
+            aria-pressed={active === "all"}
+            onClick={chooseAll}
+            disabled={finding}
+            className={`min-h-12 rounded-full border px-4 text-sm font-semibold shadow-sm transition-colors ${
+              active === "all"
+                ? "border-brand bg-brand text-white"
+                : "border-line bg-surface text-ink hover:border-brand"
+            }`}
+          >
+            {finding ? "Finding…" : "All time"}
+          </button>
+        )}
         <button
           type="button"
           aria-expanded={open}

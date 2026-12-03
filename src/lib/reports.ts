@@ -26,9 +26,11 @@ import type {
 /**
  * How a period was chosen. `day`, `week` and `month` are the rolling presets
  * (one day, last 7, last 30 ending on a date); `calendar_month` is a named
- * month — "August 2026"; `range` is any from–to the owner picked.
+ * month — "August 2026"; `range` is any from–to the owner picked; `all` is
+ * everything from the shop's first sale to today (offered by the Sales
+ * report only, which is why it is not capped at a year).
  */
-export type PeriodKind = "day" | "week" | "month" | "calendar_month" | "range";
+export type PeriodKind = "day" | "week" | "month" | "calendar_month" | "range" | "all";
 
 export interface Period {
   kind: PeriodKind;
@@ -114,6 +116,17 @@ export function periodBetween(a: string, b: string): Period {
 }
 
 /**
+ * All time: from the shop's first sale (`first`, found by the caller) to
+ * today. Not capped — it is a list of the shop's whole history.
+ */
+export function allTime(first: string, today = businessDate()): Period {
+  const from = first > today ? today : first;
+  const n = daysInclusive(from, today);
+  const dates = Array.from({ length: n }, (_, i) => shiftDate(from, i));
+  return { kind: "all", dates, from, to: today, label: "All time" };
+}
+
+/**
  * What to compare against.
  *
  * For a single day that is the SAME WEEKDAY last week, not yesterday — a duka's
@@ -157,6 +170,7 @@ export function periodDescription(p: Period): string {
 
 /** A period as URL parameters, so a drill-down reports exactly the same days. */
 export function periodQuery(p: Period): string {
+  if (p.kind === "all") return `period=all&from=${p.from}`;
   if (p.kind === "calendar_month") return `period=calendar_month&from=${p.from}`;
   if (p.kind === "range") return `period=range&from=${p.from}&to=${p.to}`;
   return `period=${p.kind}&end=${p.to}`;
@@ -175,6 +189,7 @@ export function periodFromParams(
   const today = businessDate();
 
   if (kind === "calendar_month" && iso(from)) return calendarMonth(from!.slice(0, 7));
+  if (kind === "all" && iso(from)) return allTime(from!, today);
   if (kind === "range" && iso(from) && iso(to)) {
     return periodBetween(from! > today ? today : from!, to! > today ? today : to!);
   }

@@ -6,6 +6,7 @@ import { SectionTabs } from "./section-tabs";
 
 export type ReportKey =
   | "summary"
+  | "sales"
   | "products"
   | "stock"
   | "trading"
@@ -30,6 +31,7 @@ export function ReportTabs({ current, q }: { current: ReportKey; q?: string }) {
 
   const tabs: Array<{ key: ReportKey; label: string; href: string }> = [
     { key: "summary", label: "Summary", href: `/reports${p}` },
+    { key: "sales", label: "Sales", href: `/reports/sales${p}` },
     { key: "products", label: "Products", href: `/reports/products${p}` },
     { key: "stock", label: "Stock ledger", href: `/reports/stock${p}` },
     { key: "trading", label: "Profit & loss", href: `/reports/trading${p}` },
@@ -38,7 +40,7 @@ export function ReportTabs({ current, q }: { current: ReportKey; q?: string }) {
     { key: "expenses", label: "Expenses", href: "/expenses" },
   ];
   if ((dispenses ?? 0) > 0 || current === "dispensing") {
-    tabs.splice(5, 0, { key: "dispensing", label: "Dispensing", href: `/reports/dispensing${p}` });
+    tabs.splice(6, 0, { key: "dispensing", label: "Dispensing", href: `/reports/dispensing${p}` });
   }
 
   return (
