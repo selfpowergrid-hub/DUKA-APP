@@ -24,6 +24,12 @@ declare
   v_password text := 'ADMIN-PASSWORD';          -- ← EDIT
   v_id       uuid;
 begin
+  -- Run as it stands, this would create an admin whose login is the two
+  -- placeholders below — words written in this repository. Refuse.
+  if v_email = 'admin-email' or v_password = 'ADMIN-PASSWORD' then
+    raise exception 'Edit the two lines marked ← EDIT (email and password) before running this.';
+  end if;
+
   select id into v_id from auth.users where lower(email) = v_email;
 
   if v_id is null then
