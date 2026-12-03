@@ -129,6 +129,11 @@ input[type="number"] {
   -moz-appearance: textfield;
 }
 
+/* Even margins on paper, so the letterhead sits like one on a real page. */
+@page {
+  margin: 12mm 12mm 14mm;
+}
+
 @media print {
   .no-print {
     display: none !important;

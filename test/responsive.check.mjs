@@ -38,6 +38,8 @@ const SESSION = {
   role: "owner",
   full_name: "Njeri",
   email: "owner@duka.ke",
+  // On the printed letterhead (the proprietor's contacts).
+  phone: "+254712345678",
 };
 
 const NAMES = [
@@ -652,6 +654,8 @@ for (const vp of VIEWPORTS) {
       await page.emulateMedia({ media: "print" });
       const name = route.includes("pay=") ? "sales_filtered_print" : "sales_print";
       await page.screenshot({ path: `${OUT}/${vp.name}_${name}.png`, fullPage: true });
+      // …and as real A4 paper, the letterhead included.
+      await page.pdf({ path: `${OUT}/${name}.pdf`, format: "A4", printBackground: false }).catch(() => {});
       await page.emulateMedia({ media: "screen" });
     }
 
