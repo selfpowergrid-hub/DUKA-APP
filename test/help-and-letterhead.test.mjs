@@ -111,10 +111,11 @@ expect(
 const layout = readFileSync(join(HERE, "..", "src", "app", "layout.tsx"), "utf8");
 expect("the manifest is linked from the document", layout.includes("manifest"));
 
-const installer = readFileSync(
-  join(HERE, "..", "src", "components", "install-button.tsx"),
-  "utf8",
-);
+// The offer is split between the button and lib/install.ts (the early
+// capture script and each browser's steps); read them as one.
+const installer =
+  readFileSync(join(HERE, "..", "src", "components", "install-button.tsx"), "utf8") +
+  readFileSync(join(HERE, "..", "src", "lib", "install.ts"), "utf8");
 expect(
   "the install offer handles Chrome's prompt",
   installer.includes("beforeinstallprompt"),

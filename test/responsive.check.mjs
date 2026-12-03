@@ -471,6 +471,11 @@ for (const vp of VIEWPORTS) {
     deviceScaleFactor: 1,
     hasTouch: vp.name !== "desktop",
   });
+  // The browser's install offer, as Chrome hands it over: the desktop menu's
+  // "Install app" and the phones' install strip are then laid out everywhere.
+  await ctx.addInitScript(() => {
+    window.__dukaInstall = { prompt: async () => {}, userChoice: Promise.resolve({ outcome: "dismissed" }), preventDefault() {} };
+  });
   await ctx.route("**/rest/v1/sale_flags*", (route) => route.fulfill({ json: SALE_FLAGS }));
   await ctx.route("**/rest/v1/activity_log*", (route) => route.fulfill({ json: ACTIVITY }));
   // The provider's admin (0023), with long names, a paused shop and no phone.
@@ -1029,6 +1034,58 @@ for (const vp of VIEWPORTS) {
       `${ok ? "" : `new=${redirectedFromNew} edit=${redirectedFromEdit}`}`,
   );
   await ctx.close();
+}
+
+// Installing in browsers that give no one-tap install: the button is still
+// there, and opens the steps for THAT browser. And "Not now" puts the phone
+// strip away.
+{
+  const FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0";
+  const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1";
+  const result = {};
+  try {
+    const fx = await browser.newContext({ viewport: { width: 1280, height: 900 }, userAgent: FIREFOX });
+    const p1 = await fx.newPage();
+    await p1.goto(`${BASE}/login`, { waitUntil: "networkidle" });
+    await p1.getByRole("button", { name: "Install Duka Lite on this device" }).click();
+    const dlg = p1.getByRole("dialog", { name: "How to install Duka Lite" });
+    await dlg.waitFor({ timeout: 3000 });
+    result.firefoxSteps = (await dlg.textContent()).includes("Edge");
+    await p1.screenshot({ path: `${OUT}/desktop_install_firefox.png` });
+    await p1.keyboard.press("Escape");
+    await p1.waitForTimeout(200);
+    result.escapeCloses = !(await dlg.isVisible());
+    await fx.close();
+
+    const ip = await browser.newContext({ viewport: { width: 390, height: 844 }, userAgent: IPHONE, hasTouch: true });
+    const p2 = await ip.newPage();
+    await p2.goto(`${BASE}/login`, { waitUntil: "networkidle" });
+    await seed(p2, { session: SESSION, products: [], sales: [], items: [], staff: STAFF, counts: [], customers: [], debts: [],
+      reminders: [], images: [], suppliers: [], purchases: [], moves: [], payments: [], credits: [] }).catch(() => {});
+    await p2.goto(`${BASE}/sell`, { waitUntil: "networkidle" });
+    await p2.waitForTimeout(600);
+    const strip = p2.getByRole("button", { name: "Install", exact: true });
+    result.stripShown = await strip.isVisible();
+    await strip.click();
+    const dlg2 = p2.getByRole("dialog", { name: "How to install Duka Lite" });
+    await dlg2.waitFor({ timeout: 3000 });
+    result.iphoneSteps = (await dlg2.textContent()).includes("Add to Home Screen");
+    await p2.screenshot({ path: `${OUT}/mobile_install_iphone.png` });
+    await p2.getByRole("button", { name: "Got it" }).click();
+    await p2.getByRole("button", { name: "Not now" }).click();
+    await p2.waitForTimeout(200);
+    result.notNowHides = !(await strip.isVisible());
+    await p2.reload({ waitUntil: "networkidle" });
+    await p2.waitForTimeout(600);
+    result.staysHidden = !(await p2.getByRole("button", { name: "Install", exact: true }).isVisible());
+    await ip.close();
+  } catch (e) {
+    result.error = String(e).slice(0, 200);
+  }
+  const ok = result.firefoxSteps && result.escapeCloses && result.stripShown && result.iphoneSteps &&
+    result.notNowHides && result.staysHidden;
+  if (!ok) bad++;
+  console.log(`${ok ? "PASS " : "FAIL "} install   steps per browser, Not now    ${ok ? "" : JSON.stringify(result)}`);
 }
 
 await browser.close();

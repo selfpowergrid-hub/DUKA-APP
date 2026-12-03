@@ -10,6 +10,7 @@ import { signOut } from "@/lib/auth";
 import { useSyncStatus } from "@/hooks/use-sync-status";
 import { PausedScreen } from "./paused-screen";
 import { BillingBanner } from "./billing-help";
+import { InstallRailButton, InstallStrip } from "./install-button";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { todayInNairobi } from "@/lib/format";
@@ -325,6 +326,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="flex flex-col gap-1 p-3">
           <SellingToday />
           <SyncIndicator tone="frame" />
+          {/* Until this computer has the app installed. */}
+          <InstallRailButton className="text-frame-gold hover:bg-frame-raised hover:text-on-frame" />
           {/* Help is deliberately here rather than in the tab list: it is not
               a place you go to work, it is a place you go when stuck, and it
               must not cost the till a tab. */}
@@ -403,6 +406,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           <SessionExpiredBanner />
           {/* From 5 days before the plan runs out until the shop would pause. */}
           <BillingBanner />
+          {/* Phones: install offer, until installed or put off for a month. */}
+          <InstallStrip />
           {paused && sync.account && !openWhilePaused(pathname) ? (
             <PausedScreen account={sync.account} />
           ) : (

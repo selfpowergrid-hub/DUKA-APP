@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { SessionProvider } from "@/components/session-provider";
 import { ServiceWorker } from "@/components/service-worker";
+import { INSTALL_CAPTURE } from "@/lib/install";
 
 /**
  * Stale-build recovery, as an inline script so it runs before React.
@@ -83,6 +84,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body>
         <script dangerouslySetInnerHTML={{ __html: RECOVER_STALE_BUILD }} />
+        {/* Before React: the browser's install offer fires once, on load (lib/install.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: INSTALL_CAPTURE }} />
         <SessionProvider>{children}</SessionProvider>
         <ServiceWorker />
       </body>

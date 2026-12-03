@@ -7,6 +7,7 @@ import { ShopPausedError, signIn } from "@/lib/auth";
 import type { AccountStatus } from "@/lib/admin";
 import { useSession } from "@/components/session-provider";
 import { PausedSignIn } from "@/components/paused-help";
+import { InstallLink } from "@/components/install-button";
 import { Button, Field, Input, Notice, PasswordInput, Spinner } from "@/components/ui";
 
 function LoginForm() {
@@ -85,6 +86,8 @@ function LoginForm() {
       <Link href="/signup" className="flex min-h-12 items-center text-base font-semibold underline">
         New shop? Create an owner account
       </Link>
+
+      <InstallLink />
     </div>
   );
 }
